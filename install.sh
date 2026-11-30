@@ -976,6 +976,20 @@ final class PopupPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The popup's SwiftUI view. While the list scrolls under a still mouse, AppKit sets the mouse pointer
+/// again on every frame. Each time, macOS redraws the pointer, which is slow when its size or color is
+/// changed in Accessibility settings, and it made scrolling stutter. A few times a second is plenty.
+final class PopupHostingView: NSHostingView<ClipboardBoard> {
+    private var lastPointerUpdate: TimeInterval = 0
+
+    override func cursorUpdate(with event: NSEvent) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPointerUpdate > 0.25 else { return }
+        lastPointerUpdate = now
+        super.cursorUpdate(with: event)
+    }
+}
+
 @MainActor
 final class PopupModel: ObservableObject {
     @Published var selectedID: UUID?
@@ -1006,7 +1020,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     let model = PopupModel()
     var onOpenSettings: @MainActor () -> Void = {}
     private let panel: PopupPanel
-    private let hosting: NSHostingView<ClipboardBoard>
+    private let hosting: PopupHostingView
     private var keyMonitor: Any?
     private var permissionTimer: Timer?
     private var lastHidden = Date.distantPast
@@ -1017,7 +1031,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         self.hotKeys = hotKeys
         panel = PopupPanel(contentRect: NSRect(origin: .zero, size: Self.size),
                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        hosting = NSHostingView(rootView: ClipboardBoard(store: store, model: model, onChoose: { _, _ in }, onSettings: {}))
+        hosting = PopupHostingView(rootView: ClipboardBoard(store: store, model: model, onChoose: { _, _ in }, onSettings: {}))
         super.init()
         hosting.rootView = ClipboardBoard(
             store: store, model: model,
@@ -1486,10 +1500,10 @@ struct ClipboardBoard: View {
                 .padding(.horizontal, 22).padding(.vertical, 16)
             }
             .scrollIndicators(.never)
-            .mask(
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
-                                       .init(color: .black, location: 0.97), .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom))
+            // Cards fade out at the top and bottom edges. Painted over the list in the panel's own gray,
+            // which looks the same as masking it but doesn't redraw the whole list off screen while scrolling.
+            .overlay(alignment: .top) { edgeFade(from: .top) }
+            .overlay(alignment: .bottom) { edgeFade(from: .bottom) }
             .onChange(of: model.selectedID) { _, id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
@@ -1498,6 +1512,12 @@ struct ClipboardBoard: View {
                 if let first = entries.first { proxy.scrollTo(first.id, anchor: .top) }
             }
         }
+    }
+
+    private func edgeFade(from edge: UnitPoint) -> some View {
+        LinearGradient(colors: [Neu.base, Neu.base.opacity(0)], startPoint: edge, endPoint: edge == .top ? .bottom : .top)
+            .frame(height: 14)
+            .allowsHitTesting(false)
     }
 
     /// Shown when macOS doesn't allow pasting for you, so clicking an item copies it and you press ⌘V.
@@ -1602,7 +1622,7 @@ struct ClipTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .neuSurface(pressed: selected, depth: hovered ? 1.3 : 1))
+                .neuSurface(pressed: selected))
         // The buttons sit in the empty space right of the label, over the card, so showing them on hover
         // never moves or rewraps the content
         .overlay(alignment: .topTrailing) {
