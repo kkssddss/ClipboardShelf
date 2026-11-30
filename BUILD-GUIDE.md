@@ -19,7 +19,7 @@ If you can't create files or run commands yourself, walk the person through the 
 **Clipboard history**
 
 - Press **⌃V** (Control + V) and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
-- It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
+- It keeps text, pictures and videos, and nothing else. Text is always plain text, without fonts, colors or other styling, like "Clear All Formatting", so it takes on the style of wherever you paste it. Pictures are kept as PNG (or JPEG, GIF...). From Finder, it keeps picture and video files, such as screenshots and screen recordings; other files, colors and app data are left out.
 - It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
@@ -88,7 +88,7 @@ cd ~/code/ClipboardShelf && while read -r sum file; do
 done <<'SUMS'
 ea79fb35a9c73fa822d67efba6b803ace7cebd249b7141b5663d47983247e383 Package.swift
 9973d36b132b451ad4c961bb678579ac46555738002f51141ca7288854d3257d Sources/ClipboardShelf/App.swift
-1c9068da61ab35bf72b61a669315a11a850f0ecc1f5aff8f60c5064625cc637b Sources/ClipboardShelf/ClipStore.swift
+ef9bb2c442daff55acf6346758d78357b538e851fc3ee4ef0b8a6f8f9e89be59 Sources/ClipboardShelf/ClipStore.swift
 59dd2c6bffe2fc6407baacce3d82ad7a14c5a77604147c72aaf30a96116d3923 Sources/ClipboardShelf/ClipboardPopup.swift
 f10ba60d8a690a08787fe6690815ccf8f76aaceb4e3ee9e3a2a3987c914bc2d8 Sources/ClipboardShelf/HotKey.swift
 b5b6e6b652473e3637f97ac0cea966e90140d0024dc1db674972d8a2a90ab109 Sources/ClipboardShelf/InputSwitcher.swift
@@ -308,8 +308,8 @@ import AppKit
 import CryptoKit
 import UniformTypeIdentifiers
 
-// Clipboard history: everything you copy is saved here, in every format the app that copied it offered,
-// so putting it back works exactly like the original copy.
+// Clipboard history: the text, pictures and videos you copy are saved here. Text is kept as plain text
+// (no fonts, colors or other styling, like "Clear All Formatting"), and nothing else is kept.
 
 /// One format of one clipboard item, e.g. plain text, RTF, PNG or a file link.
 typealias Format = (type: String, data: Data)
@@ -346,7 +346,7 @@ enum ClipKind: String, Codable, Sendable {
     var label: String {
         switch self {
         case .text: "Text"
-        case .richText: "Rich text"
+        case .richText: "Text"             // saved by older versions; it's put back as plain text
         case .link: "Link"
         case .image: "Image"
         case .file: "File"
@@ -452,10 +452,6 @@ final class ClipStore: ObservableObject {
     ]
     static let maxFormatBytes = 64 << 20
     static let maxEntryBytes = 128 << 20
-    static let coreTypes: Set<String> = [
-        PasteType.plainText, PasteType.rtf, PasteType.rtfd, PasteType.html, PasteType.png, PasteType.jpeg,
-        PasteType.heic, PasteType.gif, PasteType.pdf, PasteType.fileURL, PasteType.url, PasteType.urlName, PasteType.color,
-    ]
 
     nonisolated static var ownBundleID: String { Bundle.main.bundleIdentifier ?? "local.clipboardshelf" }
 
@@ -479,13 +475,9 @@ final class ClipStore: ObservableObject {
             }
             return Self.compactImages(formats)
         }.filter { !$0.isEmpty }
-        guard !items.isEmpty else { return nil }
-
-        // Very big copies keep only the common formats
-        if Self.total(items) > Self.maxEntryBytes {
-            items = items.map { $0.filter { Self.coreTypes.contains($0.type) } }.filter { !$0.isEmpty }
-            guard !items.isEmpty, Self.total(items) <= Self.maxEntryBytes else { return nil }
-        }
+        // Only plain text, pictures, and picture or video files are kept
+        items = Self.clean(items, onlyMediaFiles: true)
+        guard !items.isEmpty, Self.total(items) <= Self.maxEntryBytes else { return nil }
 
         // Copied the same thing again: move it to the top instead of adding it twice
         let hash = Self.hash(items)
@@ -558,9 +550,14 @@ final class ClipStore: ObservableObject {
         return items
     }
 
-    /// The saved formats as pasteboard items. `marked` adds the note that tells this app not to save it again.
+    /// The saved formats as pasteboard items: plain text, a picture, or files, never styling.
+    /// `marked` adds the note that tells this app not to save it again.
     private func pasteboardItems(for entry: ClipEntry, marked: Bool) -> [NSPasteboardItem] {
-        let items = formats(for: entry).filter { !$0.isEmpty }
+        let saved = formats(for: entry).filter { !$0.isEmpty }
+        // Items saved by older versions can still have styling; leave it out. (Old colors and app data,
+        // which have no text or picture, go back as they were.)
+        let cleaned = Self.clean(saved, onlyMediaFiles: false)
+        let items = cleaned.isEmpty ? saved : cleaned
         return items.enumerated().map { index, formats -> NSPasteboardItem in
             let item = NSPasteboardItem()
             for format in formats where format.type != PasteType.source {
@@ -852,6 +849,45 @@ final class ClipStore: ObservableObject {
         let names = formatNames(items.flatMap { $0.map(\.type) })
         return Summary(kind: .other, title: names.prefix(3).joined(separator: ", "),
                        detail: "\(names.count) format\(names.count == 1 ? "" : "s")")
+    }
+
+    /// What's kept of a copy: files (with `onlyMediaFiles`, only pictures and videos), otherwise its text
+    /// as plain text, otherwise its picture. No fonts, colors, links or other styling, and none of the
+    /// other formats apps add. Empty when there's nothing of those.
+    static func clean(_ items: [[Format]], onlyMediaFiles: Bool) -> [[Format]] {
+        // Files from Finder: just the link to each file (not its icon or name as text)
+        let files = items.compactMap { formats in formats.first { $0.type == PasteType.fileURL }.map { [$0] } }
+        if !files.isEmpty {
+            return onlyMediaFiles ? files.filter { fileURLs(in: [$0]).first.map(isPictureOrVideo) ?? false } : files
+        }
+        // Text, also when it was copied with styling: plain text only. ("Copy Image" in a browser also
+        // gives the picture's web address as text; then it's the picture that's wanted.)
+        let image = firstImage(items)
+        // (Text read out of RTF or HTML ends with a line break the copy didn't have; that's left off.)
+        if let text = (plainText(items) ?? attributedText(items)?.string.trimmingCharacters(in: .newlines))?
+            .replacingOccurrences(of: "\u{FFFC}", with: ""),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, image == nil || webURL(text) == nil {
+            return [[(type: PasteType.plainText, data: Data(text.utf8))]]
+        }
+        // A picture: PNG, or its own format (JPEG, GIF...) plus a PNG for apps that want one
+        if let image {
+            if image.type == PasteType.png { return [[image]] }
+            let png = pngData(from: image.data)
+            if [PasteType.tiff, PasteType.pdf].contains(image.type) { return png.map { [[(type: PasteType.png, data: $0)]] } ?? [] }
+            return [[image] + (png.map { [(type: PasteType.png, data: $0)] } ?? [])]
+        }
+        return []
+    }
+
+    static func isPictureOrVideo(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .image) || type.conforms(to: .movie) || type.conforms(to: .video)
+    }
+
+    static func pngData(from data: Data) -> Data? {
+        if let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]) { return png }
+        guard let tiff = NSImage(data: data)?.tiffRepresentation else { return nil }
+        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
     }
 
     static func first(_ type: String, in items: [[Format]]) -> Data? {

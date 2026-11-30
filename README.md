@@ -1,6 +1,6 @@
 # Clipboard Shelf
 
-A small Mac menu-bar app that keeps everything you copy, like the clipboard history on Windows (Win + V).
+A small Mac menu-bar app that keeps the text, pictures and videos you copy, like the clipboard history on Windows (Win + V).
 Press **⌃V** and it opens next to your text cursor. Click an item and it's pasted into the app you're typing in.
 
 <p align="center"><img src="docs/images/popup.png" width="420" alt="The Clipboard Shelf popup: a soft gray card listing copied text, a picture and a link"></p>
@@ -8,7 +8,7 @@ Press **⌃V** and it opens next to your text cursor. Click an item and it's pas
 ## Features
 
 - **Clipboard history.** The last 50 things you copied (25 to 500 in Settings), newest at the top.
-- **Every format.** Plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and any other data an app puts on the clipboard. Picking an item puts back every format, exactly as it was copied.
+- **Text, pictures and videos, without styling.** Text is always pasted as plain text, like "Clear All Formatting", so it matches wherever you paste it. Pictures are kept as pictures, and picture and video files from Finder (screenshots, screen recordings) as files. Other files, colors and app data are left out.
 - **One click pastes.** Click an item, or choose it with ↑ ↓ and press ↩, and it's pasted into the text field you were in. ⌘↩ only copies it. Or drag it into any app, like a file into a chat.
 - **Rename.** ⌘R, or Rename… in the … menu. Screenshots and recordings that are files on your Mac are renamed on disk too (the extension stays), and pasting them afterwards gives the renamed file. Things that only exist on the clipboard keep the name in the history.
 - **Pin, delete, clear.** ⌘P pins an item so it's kept forever, ⌫ deletes it, and Clear all removes everything that isn't pinned.

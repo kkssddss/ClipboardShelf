@@ -72,7 +72,7 @@ If you can't create files or run commands yourself, walk the person through the 
 **Clipboard history**
 
 - Press **⌃V** (Control + V) and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
-- It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
+- It keeps text, pictures and videos, and nothing else. Text is always plain text, without fonts, colors or other styling, like \"Clear All Formatting\", so it takes on the style of wherever you paste it. Pictures are kept as PNG (or JPEG, GIF...). From Finder, it keeps picture and video files, such as screenshots and screen recordings; other files, colors and app data are left out.
 - It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
