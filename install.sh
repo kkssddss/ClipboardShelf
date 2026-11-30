@@ -857,6 +857,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     private let panel: PopupPanel
     private let hosting: NSHostingView<ClipboardBoard>
     private var keyMonitor: Any?
+    private var permissionTimer: Timer?
     private var lastHidden = Date.distantPast
     private weak var cachedScrollView: NSScrollView?
 
@@ -909,6 +910,17 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
                 return nil
             }
         }
+        // Notice when Accessibility gets turned on while it's open, so the notice goes away by itself
+        permissionTimer?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let trusted = AXIsProcessTrusted()
+                if self.model.canPaste != trusted { self.model.canPaste = trusted }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        permissionTimer = timer
         // Scrolling anywhere on the screen scrolls the clipboard while it's open
         hotKeys.redirectScrolling(to: cardFrameForEvents()) { event in
             nonisolated(unsafe) let event = event
@@ -920,6 +932,8 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         hotKeys.redirectScrolling(to: nil, handler: nil)
+        permissionTimer?.invalidate()
+        permissionTimer = nil
         if panel.isVisible { lastHidden = Date() }
         panel.orderOut(nil)
     }
@@ -1038,9 +1052,8 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         guard paste else { return Log.write("copied \(entry.kind.rawValue), not pasting (copy only)") }
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         guard AXIsProcessTrusted() else {
-            // Not allowed to press keys for you: say so, instead of quietly only copying
+            // Not allowed to press keys for you: the notice at the top of the clipboard says so
             Log.write("copied \(entry.kind.rawValue), can't paste into \(app): no Accessibility permission")
-            Self.askForAccessibility()
             return
         }
         Log.write("pasting \(entry.kind.rawValue) into \(app)")
@@ -1048,6 +1061,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     }
 
     /// Shows macOS's own "allow Clipboard Shelf to control this computer" prompt and the Accessibility settings.
+    /// Only when you ask for it (the Allow buttons), so it never keeps popping up by itself.
     static func askForAccessibility() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -1742,7 +1756,6 @@ final class HotKeyCenter: ObservableObject {
     private var tapSource: CFRunLoopSource?
     private var retryTimer: Timer?
     private var recorder: Any?
-    private var askedForPermission = false
 
     init(shortcut: Shortcut) {
         self.shortcut = shortcut
@@ -1769,12 +1782,9 @@ final class HotKeyCenter: ObservableObject {
             waitingForPermission = false
             return registered
         }
-        // No Accessibility permission yet: ask once, then keep trying quietly until it's given
+        // No Accessibility permission yet: keep trying quietly until it's given. macOS's prompt only
+        // appears when you press Allow in the clipboard or in Settings, never by itself.
         waitingForPermission = true
-        if !askedForPermission {
-            askedForPermission = true
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        }
         let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.startTap() else { return }
@@ -2106,13 +2116,9 @@ struct SettingsView: View {
             }
             if !trusted {
                 Section("Permission needed") {
-                    Text("⌘⇧ input switching, pasting for you and shortcuts with fn need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
+                    Text("⌘⇧ input switching, pasting for you and shortcuts with fn need Accessibility permission. Press Allow…, then turn on Clipboard Shelf in the list. If it's already on there, remove it with − and turn it on again.")
                         .font(.callout)
-                    Button("Open Accessibility Settings") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
+                    Button("Allow…") { ClipboardPopup.askForAccessibility() }
                 }
             }
             Section("General") {

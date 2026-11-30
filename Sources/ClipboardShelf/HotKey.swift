@@ -220,7 +220,6 @@ final class HotKeyCenter: ObservableObject {
     private var tapSource: CFRunLoopSource?
     private var retryTimer: Timer?
     private var recorder: Any?
-    private var askedForPermission = false
 
     init(shortcut: Shortcut) {
         self.shortcut = shortcut
@@ -247,12 +246,9 @@ final class HotKeyCenter: ObservableObject {
             waitingForPermission = false
             return registered
         }
-        // No Accessibility permission yet: ask once, then keep trying quietly until it's given
+        // No Accessibility permission yet: keep trying quietly until it's given. macOS's prompt only
+        // appears when you press Allow in the clipboard or in Settings, never by itself.
         waitingForPermission = true
-        if !askedForPermission {
-            askedForPermission = true
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        }
         let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.startTap() else { return }

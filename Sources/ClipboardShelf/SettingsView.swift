@@ -49,13 +49,9 @@ struct SettingsView: View {
             }
             if !trusted {
                 Section("Permission needed") {
-                    Text("⌘⇧ input switching, pasting for you and shortcuts with fn need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
+                    Text("⌘⇧ input switching, pasting for you and shortcuts with fn need Accessibility permission. Press Allow…, then turn on Clipboard Shelf in the list. If it's already on there, remove it with − and turn it on again.")
                         .font(.callout)
-                    Button("Open Accessibility Settings") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
+                    Button("Allow…") { ClipboardPopup.askForAccessibility() }
                 }
             }
             Section("General") {
