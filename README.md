@@ -9,7 +9,7 @@ Press **⌃V** and it opens next to your text cursor. Click an item and it's pas
 
 - **Clipboard history.** The last 50 things you copied (25 to 500 in Settings), newest at the top.
 - **Every format.** Plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and any other data an app puts on the clipboard. Picking an item puts back every format, exactly as it was copied.
-- **One click pastes.** Click an item, or choose it with ↑ ↓ and press ↩, and it's pasted into the text field you were in. ⌘↩ only copies it.
+- **One click pastes.** Click an item, or choose it with ↑ ↓ and press ↩, and it's pasted into the text field you were in. ⌘↩ only copies it. Or drag it into any app, like a file into a chat.
 - **Rename.** ⌘R, or Rename… in the … menu. Screenshots and recordings that are files on your Mac are renamed on disk too (the extension stays), and pasting them afterwards gives the renamed file. Things that only exist on the clipboard keep the name in the history.
 - **Pin, delete, clear.** ⌘P pins an item so it's kept forever, ⌫ deletes it, and Clear all removes everything that isn't pinned.
 - **Opens where you're working.** It opens next to the text cursor, on whichever screen you're using, Mac screen or external monitor. Settings can make it open at the mouse or in the middle of the screen instead.
@@ -30,7 +30,7 @@ You need **macOS 14 or later** and the **Xcode Command Line Tools** (`xcode-sele
 
    It writes the source code to `~/code/ClipboardShelf`, then builds, installs and opens **Clipboard Shelf**.
 
-2. To paste in one click, press ⌃V, then **Allow** in the yellow notice, and turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility. That needs an administrator. Without it, clicking an item copies it and you press ⌘V; everything else, ⌘⇧ included, still works.
+2. To paste in one click, press ⌃V, then **Allow** in the yellow notice, and turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility. That needs an administrator. Without it, drag items into your app, or click and press ⌘V; everything else, ⌘⇧ included, still works.
 
 3. Optional: run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh`. Builds are then signed with a certificate that only lives on your Mac, so macOS keeps the Accessibility permission when you rebuild.
 

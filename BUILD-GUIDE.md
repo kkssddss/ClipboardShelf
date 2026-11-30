@@ -23,8 +23,8 @@ If you can't create files or run commands yourself, walk the person through the 
 - It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
-- **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌘R** renames it: files on your Mac (saved screenshots, recordings) are renamed on disk too, other items keep the name in the history. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
-- Pasting for you needs macOS's Accessibility permission. Without it, clicking an item copies it and you press ⌘V. The clipboard says so at the top, with an **Allow** button and a × to hide the notice.
+- **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **Drag** an item into any app to drop it there, like a file into a chat: text, pictures and files, with no permission needed. **⌘P** pins it, so it's kept forever. **⌘R** renames it: files on your Mac (saved screenshots, recordings) are renamed on disk too, other items keep the name in the history. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
+- Pasting for you with a click needs macOS's Accessibility permission. Without it, drag the item into your app, or click it and press ⌘V. The clipboard says so at the top, with an **Allow** button and a × to hide the notice.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.
 
@@ -88,8 +88,8 @@ cd ~/code/ClipboardShelf && while read -r sum file; do
 done <<'SUMS'
 ea79fb35a9c73fa822d67efba6b803ace7cebd249b7141b5663d47983247e383 Package.swift
 9973d36b132b451ad4c961bb678579ac46555738002f51141ca7288854d3257d Sources/ClipboardShelf/App.swift
-8503c8006771552f0ef352a389e1172dab8ee8d81eb05c70f754e86f969a1a77 Sources/ClipboardShelf/ClipStore.swift
-f16f0be1bfcb84954ca09c5866ecb4046a6f0b24a539d87c2c33e2e5d5bfb5cd Sources/ClipboardShelf/ClipboardPopup.swift
+1c9068da61ab35bf72b61a669315a11a850f0ecc1f5aff8f60c5064625cc637b Sources/ClipboardShelf/ClipStore.swift
+f404b44ff91955d959933bbb1d86b1075bcaa977c11f375c665f142f0a25643d Sources/ClipboardShelf/ClipboardPopup.swift
 f10ba60d8a690a08787fe6690815ccf8f76aaceb4e3ee9e3a2a3987c914bc2d8 Sources/ClipboardShelf/HotKey.swift
 b5b6e6b652473e3637f97ac0cea966e90140d0024dc1db674972d8a2a90ab109 Sources/ClipboardShelf/InputSwitcher.swift
 678a9d93c05ec383310b874da27cabcfee4365aab75d897adbb2d153c7f58920 Sources/ClipboardShelf/SettingsView.swift
@@ -114,7 +114,7 @@ If something goes wrong, copy the whole error from Terminal and paste it into a 
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **To paste in one click, turn on Accessibility.** Click **Allow** in the yellow notice at the top of the clipboard (or in Settings), then turn on **Clipboard Shelf** under System Settings › Privacy & Security › Accessibility. macOS only lets an app press ⌘V for you with this permission, and only an administrator can give it. On a work Mac where you aren't one, skip it: clicking an item copies it, you press ⌘V, and you can hide the notice with ×. ⌃V, ⌘⇧ input switching, pinning and renaming all work without it.
+- **To paste in one click, turn on Accessibility.** Click **Allow** in the yellow notice at the top of the clipboard (or in Settings), then turn on **Clipboard Shelf** under System Settings › Privacy & Security › Accessibility. macOS only lets an app press ⌘V for you with this permission, and only an administrator can give it. On a work Mac where you aren't one, skip it: drag items into your app, or click and press ⌘V, and hide the notice with ×. ⌃V, dragging, ⌘⇧ input switching, pinning and renaming all work without it.
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
 - **Optional, so Accessibility stays on after rebuilding:** run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh` again. It makes a signing certificate that only lives on this Mac; macOS asks for your login password once, to trust it for signing code. Without it, every new build counts as a new app for macOS, and you have to turn Clipboard Shelf off and on again under Accessibility.
 - **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again.
@@ -528,10 +528,40 @@ final class ClipStore: ObservableObject {
 
     /// Puts an item back on the clipboard, in all its original formats, and moves it to the top.
     func copy(_ entry: ClipEntry, to pasteboard: NSPasteboard = .general) {
-        let items = formats(for: entry).filter { !$0.isEmpty }
-        guard !items.isEmpty else { return }
+        let objects = pasteboardItems(for: entry, marked: true)
+        guard !objects.isEmpty else { return }
         pasteboard.clearContents()
-        let objects = items.enumerated().map { index, formats -> NSPasteboardItem in
+        pasteboard.writeObjects(objects)
+        moveToTop(entry.id)
+    }
+
+    /// The item in all its formats, for dragging into another app (dragging needs no permission).
+    /// A picture that isn't a file on your Mac also comes as a PNG file, because many apps
+    /// (chats, browsers) only take dropped files.
+    func dragItems(for entry: ClipEntry) -> [NSPasteboardItem] {
+        let items = pasteboardItems(for: entry, marked: false)
+        guard entry.kind == .image, let first = items.first, !first.types.contains(.fileURL),
+              let png = first.data(forType: .png)
+                ?? first.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
+        else { return items }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Clipboard Shelf drags", isDirectory: true)
+            .appendingPathComponent(entry.id.uuidString, isDirectory: true)
+        let file = folder.appendingPathComponent((entry.customName ?? "Clipboard image") + ".png")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try png.write(to: file)
+            first.setString(file.absoluteString, forType: .fileURL)
+        } catch {
+            Log.write("couldn't make a file to drag the picture: \(error.localizedDescription)")
+        }
+        return items
+    }
+
+    /// The saved formats as pasteboard items. `marked` adds the note that tells this app not to save it again.
+    private func pasteboardItems(for entry: ClipEntry, marked: Bool) -> [NSPasteboardItem] {
+        let items = formats(for: entry).filter { !$0.isEmpty }
+        return items.enumerated().map { index, formats -> NSPasteboardItem in
             let item = NSPasteboardItem()
             for format in formats where format.type != PasteType.source {
                 item.setData(format.data, forType: NSPasteboard.PasteboardType(format.type))
@@ -542,14 +572,12 @@ final class ClipStore: ObservableObject {
                let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation {
                 item.setData(tiff, forType: .tiff)
             }
-            if index == 0 { item.setString(Self.ownBundleID, forType: NSPasteboard.PasteboardType(PasteType.source)) }
+            if marked, index == 0 { item.setString(Self.ownBundleID, forType: NSPasteboard.PasteboardType(PasteType.source)) }
             return item
         }
-        pasteboard.writeObjects(objects)
-        moveToTop(entry.id)
     }
 
-    private func moveToTop(_ id: UUID) {
+    func moveToTop(_ id: UUID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         var entry = entries.remove(at: index)
         entry.date = Date()
@@ -1076,7 +1104,8 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         hosting.rootView = ClipboardBoard(
             store: store, model: model,
             onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
-            onSettings: { [weak self] in self?.openSettings() })
+            onSettings: { [weak self] in self?.openSettings() },
+            onDrag: { [weak self] entry in self?.beginDrag(entry) })
         panel.level = .popUpMenu
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -1145,7 +1174,48 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        guard !dragging else { return }    // dragging an item out takes the focus away for a moment
         hide()
+    }
+
+    // MARK: Dragging an item into another app
+    //
+    // Like dropping a file into a chat: it lands where you let go, in any app, and needs no permission.
+
+    private var dragging = false
+    private var draggedEntry: ClipEntry?
+
+    func beginDrag(_ entry: ClipEntry) {
+        guard !dragging, model.renamingID == nil,
+              let event = NSApp.currentEvent, event.type == .leftMouseDragged, event.window === panel else { return }
+        let writers = store.dragItems(for: entry)
+        guard !writers.isEmpty else { return }
+        let image = dragImage(for: entry)
+        let point = hosting.convert(event.locationInWindow, from: nil)
+        let items = writers.enumerated().map { index, writer -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: writer)
+            let offset = CGFloat(index) * 8
+            item.setDraggingFrame(NSRect(x: point.x - image.size.width / 2 + offset, y: point.y - image.size.height / 2 + offset,
+                                         width: image.size.width, height: image.size.height), contents: image)
+            return item
+        }
+        dragging = true
+        draggedEntry = entry
+        let session = hosting.beginDraggingSession(with: items, event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = false
+        session.draggingFormation = .pile
+    }
+
+    /// A small picture of the card, to drag around.
+    private func dragImage(for entry: ClipEntry) -> NSImage {
+        let card = ClipTile(store: store, entry: entry, selected: false, pasteAutomatically: false, onChoose: { _, _ in })
+            .frame(width: 260)
+            .padding(14)
+            .environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = panel.backingScaleFactor
+        if let image = renderer.nsImage { return image }
+        return NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil) ?? NSImage()
     }
 
     // MARK: Where it opens
@@ -1409,6 +1479,7 @@ struct ClipboardBoard: View {
     @ObservedObject var model: PopupModel
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
     let onSettings: @MainActor () -> Void
+    var onDrag: @MainActor (ClipEntry) -> Void = { _ in }
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
     @AppStorage("hidePasteNotice") private var hidePasteNotice = false
 
@@ -1477,6 +1548,7 @@ struct ClipboardBoard: View {
                                      model.renameMessage = nil
                                      model.renamingID = entry.id
                                  },
+                                 onDrag: { onDrag(entry) },
                                  onFinishRename: { name in
                                      guard let name else {
                                          model.renamingID = nil
@@ -1516,8 +1588,8 @@ struct ClipboardBoard: View {
         HStack(spacing: 10) {
             Circle().fill(Neu.accent).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Click copies, then press ⌘V").font(.system(size: 12, weight: .bold, design: .rounded))
-                Text("One-click paste needs Accessibility, which on a work Mac an administrator has to allow.")
+                Text("Drag an item into your app").font(.system(size: 12, weight: .bold, design: .rounded))
+                Text("Or click it and press ⌘V. Pasting with one click needs Accessibility, which an administrator has to allow.")
                     .font(.system(size: 10.5)).foregroundStyle(Neu.soft).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
@@ -1580,6 +1652,7 @@ struct ClipTile: View {
     var renaming = false
     var renameMessage: String?
     var onStartRename: @MainActor () -> Void = {}
+    var onDrag: @MainActor () -> Void = {}
     var onFinishRename: @MainActor (String?) -> Void = { _ in }
     @State private var hovered = false
     @State private var draftName = ""
@@ -1618,6 +1691,8 @@ struct ClipTile: View {
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onHover { hovered = $0 }
         .onTapGesture { if !renaming { onChoose(entry, false) } }
+        // Hold and drag it into any app to drop it there, like a file into a chat
+        .gesture(DragGesture(minimumDistance: 5).onChanged { _ in if !renaming { onDrag() } })
         .contextMenu { menuItems }
         .animation(.easeOut(duration: 0.15), value: hovered)
         .animation(.easeOut(duration: 0.15), value: selected)
@@ -1857,6 +1932,36 @@ struct NeuCircleButtonStyle: ButtonStyle {
             .font(.system(size: 11, weight: .bold))
             .frame(width: 28, height: 28)
             .background(Circle().neuSurface(pressed: configuration.isPressed, depth: 0.5))
+    }
+}
+
+extension ClipboardPopup: NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        // Get out of the way, so it can be dropped into whatever is behind the clipboard
+        panel.ignoresMouseEvents = true
+        panel.alphaValue = 0
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragging = false
+        panel.ignoresMouseEvents = false
+        panel.alphaValue = 1
+        let entry = draggedEntry
+        draggedEntry = nil
+        guard !operation.isEmpty, let entry else {
+            // Let go where nothing takes it: the clipboard comes back, so you can try again
+            Log.write("drag cancelled")
+            if panel.isVisible { panel.makeKeyAndOrderFront(nil) }
+            return
+        }
+        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        Log.write("dragged \(entry.kind.rawValue) out (app in front: \(app))")
+        store.moveToTop(entry.id)
+        hide()
     }
 }
 ```

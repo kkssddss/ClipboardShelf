@@ -222,10 +222,40 @@ final class ClipStore: ObservableObject {
 
     /// Puts an item back on the clipboard, in all its original formats, and moves it to the top.
     func copy(_ entry: ClipEntry, to pasteboard: NSPasteboard = .general) {
-        let items = formats(for: entry).filter { !$0.isEmpty }
-        guard !items.isEmpty else { return }
+        let objects = pasteboardItems(for: entry, marked: true)
+        guard !objects.isEmpty else { return }
         pasteboard.clearContents()
-        let objects = items.enumerated().map { index, formats -> NSPasteboardItem in
+        pasteboard.writeObjects(objects)
+        moveToTop(entry.id)
+    }
+
+    /// The item in all its formats, for dragging into another app (dragging needs no permission).
+    /// A picture that isn't a file on your Mac also comes as a PNG file, because many apps
+    /// (chats, browsers) only take dropped files.
+    func dragItems(for entry: ClipEntry) -> [NSPasteboardItem] {
+        let items = pasteboardItems(for: entry, marked: false)
+        guard entry.kind == .image, let first = items.first, !first.types.contains(.fileURL),
+              let png = first.data(forType: .png)
+                ?? first.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
+        else { return items }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Clipboard Shelf drags", isDirectory: true)
+            .appendingPathComponent(entry.id.uuidString, isDirectory: true)
+        let file = folder.appendingPathComponent((entry.customName ?? "Clipboard image") + ".png")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try png.write(to: file)
+            first.setString(file.absoluteString, forType: .fileURL)
+        } catch {
+            Log.write("couldn't make a file to drag the picture: \(error.localizedDescription)")
+        }
+        return items
+    }
+
+    /// The saved formats as pasteboard items. `marked` adds the note that tells this app not to save it again.
+    private func pasteboardItems(for entry: ClipEntry, marked: Bool) -> [NSPasteboardItem] {
+        let items = formats(for: entry).filter { !$0.isEmpty }
+        return items.enumerated().map { index, formats -> NSPasteboardItem in
             let item = NSPasteboardItem()
             for format in formats where format.type != PasteType.source {
                 item.setData(format.data, forType: NSPasteboard.PasteboardType(format.type))
@@ -236,14 +266,12 @@ final class ClipStore: ObservableObject {
                let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation {
                 item.setData(tiff, forType: .tiff)
             }
-            if index == 0 { item.setString(Self.ownBundleID, forType: NSPasteboard.PasteboardType(PasteType.source)) }
+            if marked, index == 0 { item.setString(Self.ownBundleID, forType: NSPasteboard.PasteboardType(PasteType.source)) }
             return item
         }
-        pasteboard.writeObjects(objects)
-        moveToTop(entry.id)
     }
 
-    private func moveToTop(_ id: UUID) {
+    func moveToTop(_ id: UUID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         var entry = entries.remove(at: index)
         entry.date = Date()

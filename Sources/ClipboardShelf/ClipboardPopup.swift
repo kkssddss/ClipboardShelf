@@ -57,7 +57,8 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         hosting.rootView = ClipboardBoard(
             store: store, model: model,
             onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
-            onSettings: { [weak self] in self?.openSettings() })
+            onSettings: { [weak self] in self?.openSettings() },
+            onDrag: { [weak self] entry in self?.beginDrag(entry) })
         panel.level = .popUpMenu
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -126,7 +127,48 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        guard !dragging else { return }    // dragging an item out takes the focus away for a moment
         hide()
+    }
+
+    // MARK: Dragging an item into another app
+    //
+    // Like dropping a file into a chat: it lands where you let go, in any app, and needs no permission.
+
+    private var dragging = false
+    private var draggedEntry: ClipEntry?
+
+    func beginDrag(_ entry: ClipEntry) {
+        guard !dragging, model.renamingID == nil,
+              let event = NSApp.currentEvent, event.type == .leftMouseDragged, event.window === panel else { return }
+        let writers = store.dragItems(for: entry)
+        guard !writers.isEmpty else { return }
+        let image = dragImage(for: entry)
+        let point = hosting.convert(event.locationInWindow, from: nil)
+        let items = writers.enumerated().map { index, writer -> NSDraggingItem in
+            let item = NSDraggingItem(pasteboardWriter: writer)
+            let offset = CGFloat(index) * 8
+            item.setDraggingFrame(NSRect(x: point.x - image.size.width / 2 + offset, y: point.y - image.size.height / 2 + offset,
+                                         width: image.size.width, height: image.size.height), contents: image)
+            return item
+        }
+        dragging = true
+        draggedEntry = entry
+        let session = hosting.beginDraggingSession(with: items, event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = false
+        session.draggingFormation = .pile
+    }
+
+    /// A small picture of the card, to drag around.
+    private func dragImage(for entry: ClipEntry) -> NSImage {
+        let card = ClipTile(store: store, entry: entry, selected: false, pasteAutomatically: false, onChoose: { _, _ in })
+            .frame(width: 260)
+            .padding(14)
+            .environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = panel.backingScaleFactor
+        if let image = renderer.nsImage { return image }
+        return NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil) ?? NSImage()
     }
 
     // MARK: Where it opens
@@ -390,6 +432,7 @@ struct ClipboardBoard: View {
     @ObservedObject var model: PopupModel
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
     let onSettings: @MainActor () -> Void
+    var onDrag: @MainActor (ClipEntry) -> Void = { _ in }
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
     @AppStorage("hidePasteNotice") private var hidePasteNotice = false
 
@@ -458,6 +501,7 @@ struct ClipboardBoard: View {
                                      model.renameMessage = nil
                                      model.renamingID = entry.id
                                  },
+                                 onDrag: { onDrag(entry) },
                                  onFinishRename: { name in
                                      guard let name else {
                                          model.renamingID = nil
@@ -497,8 +541,8 @@ struct ClipboardBoard: View {
         HStack(spacing: 10) {
             Circle().fill(Neu.accent).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Click copies, then press ⌘V").font(.system(size: 12, weight: .bold, design: .rounded))
-                Text("One-click paste needs Accessibility, which on a work Mac an administrator has to allow.")
+                Text("Drag an item into your app").font(.system(size: 12, weight: .bold, design: .rounded))
+                Text("Or click it and press ⌘V. Pasting with one click needs Accessibility, which an administrator has to allow.")
                     .font(.system(size: 10.5)).foregroundStyle(Neu.soft).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
@@ -561,6 +605,7 @@ struct ClipTile: View {
     var renaming = false
     var renameMessage: String?
     var onStartRename: @MainActor () -> Void = {}
+    var onDrag: @MainActor () -> Void = {}
     var onFinishRename: @MainActor (String?) -> Void = { _ in }
     @State private var hovered = false
     @State private var draftName = ""
@@ -599,6 +644,8 @@ struct ClipTile: View {
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onHover { hovered = $0 }
         .onTapGesture { if !renaming { onChoose(entry, false) } }
+        // Hold and drag it into any app to drop it there, like a file into a chat
+        .gesture(DragGesture(minimumDistance: 5).onChanged { _ in if !renaming { onDrag() } })
         .contextMenu { menuItems }
         .animation(.easeOut(duration: 0.15), value: hovered)
         .animation(.easeOut(duration: 0.15), value: selected)
@@ -838,5 +885,35 @@ struct NeuCircleButtonStyle: ButtonStyle {
             .font(.system(size: 11, weight: .bold))
             .frame(width: 28, height: 28)
             .background(Circle().neuSurface(pressed: configuration.isPressed, depth: 0.5))
+    }
+}
+
+extension ClipboardPopup: NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        // Get out of the way, so it can be dropped into whatever is behind the clipboard
+        panel.ignoresMouseEvents = true
+        panel.alphaValue = 0
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragging = false
+        panel.ignoresMouseEvents = false
+        panel.alphaValue = 1
+        let entry = draggedEntry
+        draggedEntry = nil
+        guard !operation.isEmpty, let entry else {
+            // Let go where nothing takes it: the clipboard comes back, so you can try again
+            Log.write("drag cancelled")
+            if panel.isVisible { panel.makeKeyAndOrderFront(nil) }
+            return
+        }
+        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        Log.write("dragged \(entry.kind.rawValue) out (app in front: \(app))")
+        store.moveToTop(entry.id)
+        hide()
     }
 }
