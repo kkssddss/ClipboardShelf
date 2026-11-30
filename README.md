@@ -30,7 +30,7 @@ You need **macOS 14 or later** and the **Xcode Command Line Tools** (`xcode-sele
 
    It writes the source code to `~/code/ClipboardShelf`, then builds, installs and opens **Clipboard Shelf**.
 
-2. Press ⌃V, then press **Allow** in the yellow notice and turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility. Pasting for you and ⌘⇧ need this permission.
+2. To paste in one click, press ⌃V, then **Allow** in the yellow notice, and turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility. That needs an administrator. Without it, clicking an item copies it and you press ⌘V; everything else, ⌘⇧ included, still works.
 
 3. Optional: run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh`. Builds are then signed with a certificate that only lives on your Mac, so macOS keeps the Accessibility permission when you rebuild.
 

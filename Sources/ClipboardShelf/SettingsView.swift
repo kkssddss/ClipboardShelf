@@ -110,13 +110,13 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Shown at the top while macOS doesn't allow pasting and ⌘⇧ yet.
+    /// Shown at the top while macOS doesn't let the app paste for you (⌘⇧ works either way).
     private var permissionCard: some View {
         HStack(spacing: 12) {
             Circle().fill(Neu.accent).frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Permission needed").font(.system(size: 13, weight: .bold, design: .rounded))
-                note("Pasting for you and ⌘⇧ need Accessibility. Press Allow and turn on Clipboard Shelf. If it's already on, remove it with − and add it again.")
+                Text("Clicking copies, then you press ⌘V").font(.system(size: 13, weight: .bold, design: .rounded))
+                note("To paste in one click, press Allow and turn on Clipboard Shelf in Accessibility. On a work Mac, that needs an administrator. Everything else works without it.")
             }
             Spacer(minLength: 4)
             Button("Allow") { ClipboardPopup.askForAccessibility() }.buttonStyle(NeuPillButtonStyle())

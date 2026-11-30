@@ -63,7 +63,7 @@ The person wants you to build this app on their Mac from this file alone. Don't 
 2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything: a shortened file still builds, but the app then loses its look or features.
 3. Run the check in step 3 of "Build it from this file". Every file has to say `OK`. If a file says `CHANGED`, write that file again, exactly as shown, until it says `OK`.
 4. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
-5. Tell the person to turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility, and about the rest of "Upgrading from the old version" if they had it.
+5. Tell the person about "After it's installed" (Accessibility, which only pasting in one click needs) and, if they had the old version, "Upgrading from the old version".
 
 If you can't create files or run commands yourself, walk the person through the same steps, one at a time. If the build fails, show the exact error first, and only change a file when the error clearly points to it.
 
@@ -77,7 +77,7 @@ If you can't create files or run commands yourself, walk the person through the 
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌘R** renames it: files on your Mac (saved screenshots, recordings) are renamed on disk too, other items keep the name in the history. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
-- If macOS doesn't allow pasting yet, the clipboard says so at the top, with an **Allow** button.
+- Pasting for you needs macOS's Accessibility permission. Without it, clicking an item copies it and you press ⌘V. The clipboard says so at the top, with an **Allow** button and a × to hide the notice.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.
 
@@ -106,7 +106,7 @@ A few things are left for you to decide:
 - A Mac running **macOS 14 or later**. Apple silicon and Intel both work: whichever Mac you build on, you get a version made for that Mac.
 - **Xcode Command Line Tools**. In Terminal, run `xcode-select -p`. If it prints a path, they're already installed. If not, run `xcode-select --install`. Installing them needs an internet connection and may need an administrator password.
 - Apart from that, you need **no internet connection** and no third-party libraries.
-- On a work computer, first make sure your company allows running apps you build yourself, and turning on Accessibility for them (see below).
+- No administrator password. On a work Mac without one, everything works except pasting in one click (see below).
 
 ## Build it from this file
 
@@ -153,7 +153,7 @@ If something goes wrong, copy the whole error from Terminal and paste it into a 
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **Turn on Accessibility.** Click **Allow** in the yellow notice at the top of the clipboard (or in Settings), then turn on **Clipboard Shelf** under System Settings › Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.)
+- **To paste in one click, turn on Accessibility.** Click **Allow** in the yellow notice at the top of the clipboard (or in Settings), then turn on **Clipboard Shelf** under System Settings › Privacy & Security › Accessibility. macOS only lets an app press ⌘V for you with this permission, and only an administrator can give it. On a work Mac where you aren't one, skip it: clicking an item copies it, you press ⌘V, and you can hide the notice with ×. ⌃V, ⌘⇧ input switching, pinning and renaming all work without it.
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
 - **Optional, so Accessibility stays on after rebuilding:** run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh` again. It makes a signing certificate that only lives on this Mac; macOS asks for your login password once, to trust it for signing code. Without it, every new build counts as a new app for macOS, and you have to turn Clipboard Shelf off and on again under Accessibility.
 - **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again.

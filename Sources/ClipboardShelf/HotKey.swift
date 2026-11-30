@@ -219,6 +219,9 @@ final class HotKeyCenter: ObservableObject {
     private var handlerRef: EventHandlerRef?
     private var tapSource: CFRunLoopSource?
     private var retryTimer: Timer?
+    private var pollTimer: Timer?
+    private var lastPolledFlags: NSEvent.ModifierFlags = []
+    private var lastPresses: UInt32 = 0
     private var recorder: Any?
 
     init(shortcut: Shortcut) {
@@ -246,12 +249,15 @@ final class HotKeyCenter: ObservableObject {
             waitingForPermission = false
             return registered
         }
-        // No Accessibility permission yet: keep trying quietly until it's given. macOS's prompt only
-        // appears when you press Allow in the clipboard or in Settings, never by itself.
+        // No Accessibility permission (on a work Mac, only an administrator can give it): ⌘⇧ still works,
+        // by watching the modifier keys instead. Keep trying quietly in case the permission is given later.
+        // macOS's prompt only appears when you press Allow in the clipboard or in Settings, never by itself.
         waitingForPermission = true
+        startPolling()
         let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.startTap() else { return }
+                self.stopPolling()
                 self.waitingForPermission = false
                 self.retryTimer?.invalidate()
                 self.retryTimer = nil
@@ -291,7 +297,62 @@ final class HotKeyCenter: ObservableObject {
         return true
     }
 
+    // MARK: ⌘⇧ without Accessibility
+
+    /// Reading which modifier keys are down, and how many keys and clicks there have been, needs no
+    /// permission (unlike seeing which keys they were). That's enough for ⌘⇧: arm when exactly ⌘ and ⇧
+    /// are down, switch when they're let go, and cancel if the key or click count moved in between
+    /// (⌘⇧4, ⌘⇧Z and so on). It looks a few dozen times a second, more often while ⌘ or ⇧ is down.
+    private func startPolling() {
+        guard pollTimer == nil, state.switchInput else { return }
+        lastPolledFlags = Self.modifiersDown()
+        lastPresses = Self.pressCount()
+        schedulePoll(after: 0.05)
+    }
+
+    private func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    private func schedulePoll(after delay: TimeInterval) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        timer.tolerance = delay / 5
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+    }
+
+    private func poll() {
+        guard pollTimer != nil else { return }
+        let flags = Self.modifiersDown()
+        let presses = Self.pressCount()
+        let pressed = presses != lastPresses
+        lastPresses = presses
+        // A key or click while ⌘⇧ was held (cancel before looking at the release)...
+        if pressed { state.cancelChord() }
+        if flags != lastPolledFlags {
+            lastPolledFlags = flags
+            state.modifiersChanged(CGEventFlags(rawValue: UInt64(flags.rawValue)))
+        }
+        // ...or in the same moment ⌘⇧ went down (cancel after arming)
+        if pressed { state.cancelChord() }
+        schedulePoll(after: flags.isDisjoint(with: [.command, .shift]) ? 0.05 : 0.015)
+    }
+
+    private static func modifiersDown() -> NSEvent.ModifierFlags {
+        NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
+            .intersection(Shortcut.modifierKeys)
+    }
+
+    private static func pressCount() -> UInt32 {
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .reduce(UInt32(0)) { $0 &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: $1) }
+    }
+
     private func stop() {
+        stopPolling()
         retryTimer?.invalidate()
         retryTimer = nil
         if let ref = hotKeyRef {

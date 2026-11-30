@@ -1296,6 +1296,7 @@ struct ClipboardBoard: View {
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
     let onSettings: @MainActor () -> Void
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
+    @AppStorage("hidePasteNotice") private var hidePasteNotice = false
 
     var body: some View {
         let entries = store.entries
@@ -1303,7 +1304,7 @@ struct ClipboardBoard: View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 6)
-            if !model.canPaste {
+            if !model.canPaste && !hidePasteNotice {
                 permissionNotice.padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 4)
             }
             if entries.isEmpty {
@@ -1353,7 +1354,8 @@ struct ClipboardBoard: View {
                 LazyVStack(spacing: 18) {
                     ForEach(entries) { entry in
                         ClipTile(store: store, entry: entry, selected: entry.id == selected,
-                                 pasteAutomatically: pasteAutomatically, onChoose: onChoose,
+                                 pasteAutomatically: pasteAutomatically && model.canPaste, onChoose: onChoose,
+                                 canPaste: model.canPaste,
                                  renaming: model.renamingID == entry.id,
                                  renameMessage: model.renamingID == entry.id ? model.renameMessage : nil,
                                  onStartRename: {
@@ -1394,18 +1396,24 @@ struct ClipboardBoard: View {
         }
     }
 
-    /// Shown when macOS doesn't allow pasting for you yet, so clicking an item would only copy it.
+    /// Shown when macOS doesn't allow pasting for you, so clicking an item copies it and you press ⌘V.
+    /// Without an administrator (a work Mac) that's how it stays, so the notice can be hidden for good.
     private var permissionNotice: some View {
         HStack(spacing: 10) {
             Circle().fill(Neu.accent).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Clicking only copies for now").font(.system(size: 12, weight: .bold, design: .rounded))
-                Text("Allow Clipboard Shelf in Accessibility to paste. If it's already on, turn it off and on.")
+                Text("Click copies, then press ⌘V").font(.system(size: 12, weight: .bold, design: .rounded))
+                Text("One-click paste needs Accessibility, which on a work Mac an administrator has to allow.")
                     .font(.system(size: 10.5)).foregroundStyle(Neu.soft).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
             Button("Allow") { ClipboardPopup.askForAccessibility() }
                 .buttonStyle(NeuPillButtonStyle())
+            Button { withAnimation(.easeOut(duration: 0.2)) { hidePasteNotice = true } } label: {
+                Image(systemName: "xmark").foregroundStyle(Neu.soft)
+            }
+            .buttonStyle(NeuCircleButtonStyle())
+            .help("Hide this. Settings still has the Allow button.")
         }
         .foregroundStyle(Neu.ink)
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -1433,7 +1441,7 @@ struct ClipboardBoard: View {
                     .background(Circle().neuPressed(depth: 0.7))
                 Text("Settings").font(.system(size: 13, weight: .semibold, design: .rounded))
                 Spacer()
-                Text(pasteAutomatically ? "↩ Paste   ⌘P Pin   ⌫ Delete" : "↩ Copy   ⌘P Pin   ⌫ Delete")
+                Text(pasteAutomatically && model.canPaste ? "↩ Paste   ⌘P Pin   ⌫ Delete" : "↩ Copy   ⌘P Pin   ⌫ Delete")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(Neu.soft)
                     .lineLimit(1).fixedSize()
             }
@@ -1454,6 +1462,7 @@ struct ClipTile: View {
     let selected: Bool
     let pasteAutomatically: Bool
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
+    var canPaste = true                 // macOS lets this app press ⌘V for you
     var renaming = false
     var renameMessage: String?
     var onStartRename: @MainActor () -> Void = {}
@@ -1628,8 +1637,12 @@ struct ClipTile: View {
     }
 
     @ViewBuilder private var menuItems: some View {
-        Button(pasteAutomatically ? "Paste" : "Copy") { onChoose(entry, false) }
-        Button(pasteAutomatically ? "Copy Only" : "Paste") { onChoose(entry, true) }
+        if canPaste {
+            Button(pasteAutomatically ? "Paste" : "Copy") { onChoose(entry, false) }
+            Button(pasteAutomatically ? "Copy Only" : "Paste") { onChoose(entry, true) }
+        } else {
+            Button("Copy") { onChoose(entry, false) }
+        }
         Button(entry.pinned ? "Unpin" : "Pin") { store.togglePin(entry) }
         Button("Rename…") { onStartRename() }
         if entry.kind == .file {
@@ -1965,6 +1978,9 @@ final class HotKeyCenter: ObservableObject {
     private var handlerRef: EventHandlerRef?
     private var tapSource: CFRunLoopSource?
     private var retryTimer: Timer?
+    private var pollTimer: Timer?
+    private var lastPolledFlags: NSEvent.ModifierFlags = []
+    private var lastPresses: UInt32 = 0
     private var recorder: Any?
 
     init(shortcut: Shortcut) {
@@ -1992,12 +2008,15 @@ final class HotKeyCenter: ObservableObject {
             waitingForPermission = false
             return registered
         }
-        // No Accessibility permission yet: keep trying quietly until it's given. macOS's prompt only
-        // appears when you press Allow in the clipboard or in Settings, never by itself.
+        // No Accessibility permission (on a work Mac, only an administrator can give it): ⌘⇧ still works,
+        // by watching the modifier keys instead. Keep trying quietly in case the permission is given later.
+        // macOS's prompt only appears when you press Allow in the clipboard or in Settings, never by itself.
         waitingForPermission = true
+        startPolling()
         let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.startTap() else { return }
+                self.stopPolling()
                 self.waitingForPermission = false
                 self.retryTimer?.invalidate()
                 self.retryTimer = nil
@@ -2037,7 +2056,62 @@ final class HotKeyCenter: ObservableObject {
         return true
     }
 
+    // MARK: ⌘⇧ without Accessibility
+
+    /// Reading which modifier keys are down, and how many keys and clicks there have been, needs no
+    /// permission (unlike seeing which keys they were). That's enough for ⌘⇧: arm when exactly ⌘ and ⇧
+    /// are down, switch when they're let go, and cancel if the key or click count moved in between
+    /// (⌘⇧4, ⌘⇧Z and so on). It looks a few dozen times a second, more often while ⌘ or ⇧ is down.
+    private func startPolling() {
+        guard pollTimer == nil, state.switchInput else { return }
+        lastPolledFlags = Self.modifiersDown()
+        lastPresses = Self.pressCount()
+        schedulePoll(after: 0.05)
+    }
+
+    private func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    private func schedulePoll(after delay: TimeInterval) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        timer.tolerance = delay / 5
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+    }
+
+    private func poll() {
+        guard pollTimer != nil else { return }
+        let flags = Self.modifiersDown()
+        let presses = Self.pressCount()
+        let pressed = presses != lastPresses
+        lastPresses = presses
+        // A key or click while ⌘⇧ was held (cancel before looking at the release)...
+        if pressed { state.cancelChord() }
+        if flags != lastPolledFlags {
+            lastPolledFlags = flags
+            state.modifiersChanged(CGEventFlags(rawValue: UInt64(flags.rawValue)))
+        }
+        // ...or in the same moment ⌘⇧ went down (cancel after arming)
+        if pressed { state.cancelChord() }
+        schedulePoll(after: flags.isDisjoint(with: [.command, .shift]) ? 0.05 : 0.015)
+    }
+
+    private static func modifiersDown() -> NSEvent.ModifierFlags {
+        NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
+            .intersection(Shortcut.modifierKeys)
+    }
+
+    private static func pressCount() -> UInt32 {
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .reduce(UInt32(0)) { $0 &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: $1) }
+    }
+
     private func stop() {
+        stopPolling()
         retryTimer?.invalidate()
         retryTimer = nil
         if let ref = hotKeyRef {
@@ -2387,13 +2461,13 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Shown at the top while macOS doesn't allow pasting and ⌘⇧ yet.
+    /// Shown at the top while macOS doesn't let the app paste for you (⌘⇧ works either way).
     private var permissionCard: some View {
         HStack(spacing: 12) {
             Circle().fill(Neu.accent).frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Permission needed").font(.system(size: 13, weight: .bold, design: .rounded))
-                note("Pasting for you and ⌘⇧ need Accessibility. Press Allow and turn on Clipboard Shelf. If it's already on, remove it with − and add it again.")
+                Text("Clicking copies, then you press ⌘V").font(.system(size: 13, weight: .bold, design: .rounded))
+                note("To paste in one click, press Allow and turn on Clipboard Shelf in Accessibility. On a work Mac, that needs an administrator. Everything else works without it.")
             }
             Spacer(minLength: 4)
             Button("Allow") { ClipboardPopup.askForAccessibility() }.buttonStyle(NeuPillButtonStyle())

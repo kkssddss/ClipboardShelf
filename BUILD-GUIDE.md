@@ -10,7 +10,7 @@ The person wants you to build this app on their Mac from this file alone. Don't 
 2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything: a shortened file still builds, but the app then loses its look or features.
 3. Run the check in step 3 of "Build it from this file". Every file has to say `OK`. If a file says `CHANGED`, write that file again, exactly as shown, until it says `OK`.
 4. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
-5. Tell the person to turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility, and about the rest of "Upgrading from the old version" if they had it.
+5. Tell the person about "After it's installed" (Accessibility, which only pasting in one click needs) and, if they had the old version, "Upgrading from the old version".
 
 If you can't create files or run commands yourself, walk the person through the same steps, one at a time. If the build fails, show the exact error first, and only change a file when the error clearly points to it.
 
@@ -24,7 +24,7 @@ If you can't create files or run commands yourself, walk the person through the 
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌘R** renames it: files on your Mac (saved screenshots, recordings) are renamed on disk too, other items keep the name in the history. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
-- If macOS doesn't allow pasting yet, the clipboard says so at the top, with an **Allow** button.
+- Pasting for you needs macOS's Accessibility permission. Without it, clicking an item copies it and you press ⌘V. The clipboard says so at the top, with an **Allow** button and a × to hide the notice.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.
 
@@ -53,7 +53,7 @@ A few things are left for you to decide:
 - A Mac running **macOS 14 or later**. Apple silicon and Intel both work: whichever Mac you build on, you get a version made for that Mac.
 - **Xcode Command Line Tools**. In Terminal, run `xcode-select -p`. If it prints a path, they're already installed. If not, run `xcode-select --install`. Installing them needs an internet connection and may need an administrator password.
 - Apart from that, you need **no internet connection** and no third-party libraries.
-- On a work computer, first make sure your company allows running apps you build yourself, and turning on Accessibility for them (see below).
+- No administrator password. On a work Mac without one, everything works except pasting in one click (see below).
 
 ## Build it from this file
 
@@ -89,10 +89,10 @@ done <<'SUMS'
 ea79fb35a9c73fa822d67efba6b803ace7cebd249b7141b5663d47983247e383 Package.swift
 ff92777c124a1c83891f122826836826788d3f645b9722b19707c56c0cb146c1 Sources/ClipboardShelf/App.swift
 8503c8006771552f0ef352a389e1172dab8ee8d81eb05c70f754e86f969a1a77 Sources/ClipboardShelf/ClipStore.swift
-3acd22616e362ce8b019ae73df8ff593c784cf96287138f56508ffd5067f32ec Sources/ClipboardShelf/ClipboardPopup.swift
-8c15fd821c2609a8f3a26215163346545bedfc00bd2ab3842642f21e20078b96 Sources/ClipboardShelf/HotKey.swift
+79a8dca554a8e2cb453a5eec71ec4c54ce65c0e17dee73d99766d16966f737e6 Sources/ClipboardShelf/ClipboardPopup.swift
+f10ba60d8a690a08787fe6690815ccf8f76aaceb4e3ee9e3a2a3987c914bc2d8 Sources/ClipboardShelf/HotKey.swift
 b5b6e6b652473e3637f97ac0cea966e90140d0024dc1db674972d8a2a90ab109 Sources/ClipboardShelf/InputSwitcher.swift
-a02f55d1b2a8b3240b4ee162b405dce3f5b03217ab67878bec5037db4374d7aa Sources/ClipboardShelf/SettingsView.swift
+1b082c982110fc937cd2fe3652c436f4f4e6937f0b0784e5b19e5449739cdb9b Sources/ClipboardShelf/SettingsView.swift
 910194d67823642df1bef39feaa00e9a3fbed7a25b8d2eca5798b856eb2e4562 build-app.sh
 437ea52fe4c3b7c53a9020e80e78f61928d0fdacadf63982e9a78e15d31a9b7c make-signing-cert.sh
 0127b47d29f25aa72765aeae42b027a0ef39344d8917cebcc56ffcc8494076b3 .gitignore
@@ -114,7 +114,7 @@ If something goes wrong, copy the whole error from Terminal and paste it into a 
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **Turn on Accessibility.** Click **Allow** in the yellow notice at the top of the clipboard (or in Settings), then turn on **Clipboard Shelf** under System Settings › Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.)
+- **To paste in one click, turn on Accessibility.** Click **Allow** in the yellow notice at the top of the clipboard (or in Settings), then turn on **Clipboard Shelf** under System Settings › Privacy & Security › Accessibility. macOS only lets an app press ⌘V for you with this permission, and only an administrator can give it. On a work Mac where you aren't one, skip it: clicking an item copies it, you press ⌘V, and you can hide the notice with ×. ⌃V, ⌘⇧ input switching, pinning and renaming all work without it.
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
 - **Optional, so Accessibility stays on after rebuilding:** run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh` again. It makes a signing certificate that only lives on this Mac; macOS asks for your login password once, to trust it for signing code. Without it, every new build counts as a new app for macOS, and you have to turn Clipboard Shelf off and on again under Accessibility.
 - **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again.
@@ -1414,6 +1414,7 @@ struct ClipboardBoard: View {
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
     let onSettings: @MainActor () -> Void
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
+    @AppStorage("hidePasteNotice") private var hidePasteNotice = false
 
     var body: some View {
         let entries = store.entries
@@ -1421,7 +1422,7 @@ struct ClipboardBoard: View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 6)
-            if !model.canPaste {
+            if !model.canPaste && !hidePasteNotice {
                 permissionNotice.padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 4)
             }
             if entries.isEmpty {
@@ -1471,7 +1472,8 @@ struct ClipboardBoard: View {
                 LazyVStack(spacing: 18) {
                     ForEach(entries) { entry in
                         ClipTile(store: store, entry: entry, selected: entry.id == selected,
-                                 pasteAutomatically: pasteAutomatically, onChoose: onChoose,
+                                 pasteAutomatically: pasteAutomatically && model.canPaste, onChoose: onChoose,
+                                 canPaste: model.canPaste,
                                  renaming: model.renamingID == entry.id,
                                  renameMessage: model.renamingID == entry.id ? model.renameMessage : nil,
                                  onStartRename: {
@@ -1512,18 +1514,24 @@ struct ClipboardBoard: View {
         }
     }
 
-    /// Shown when macOS doesn't allow pasting for you yet, so clicking an item would only copy it.
+    /// Shown when macOS doesn't allow pasting for you, so clicking an item copies it and you press ⌘V.
+    /// Without an administrator (a work Mac) that's how it stays, so the notice can be hidden for good.
     private var permissionNotice: some View {
         HStack(spacing: 10) {
             Circle().fill(Neu.accent).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Clicking only copies for now").font(.system(size: 12, weight: .bold, design: .rounded))
-                Text("Allow Clipboard Shelf in Accessibility to paste. If it's already on, turn it off and on.")
+                Text("Click copies, then press ⌘V").font(.system(size: 12, weight: .bold, design: .rounded))
+                Text("One-click paste needs Accessibility, which on a work Mac an administrator has to allow.")
                     .font(.system(size: 10.5)).foregroundStyle(Neu.soft).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
             Button("Allow") { ClipboardPopup.askForAccessibility() }
                 .buttonStyle(NeuPillButtonStyle())
+            Button { withAnimation(.easeOut(duration: 0.2)) { hidePasteNotice = true } } label: {
+                Image(systemName: "xmark").foregroundStyle(Neu.soft)
+            }
+            .buttonStyle(NeuCircleButtonStyle())
+            .help("Hide this. Settings still has the Allow button.")
         }
         .foregroundStyle(Neu.ink)
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -1551,7 +1559,7 @@ struct ClipboardBoard: View {
                     .background(Circle().neuPressed(depth: 0.7))
                 Text("Settings").font(.system(size: 13, weight: .semibold, design: .rounded))
                 Spacer()
-                Text(pasteAutomatically ? "↩ Paste   ⌘P Pin   ⌫ Delete" : "↩ Copy   ⌘P Pin   ⌫ Delete")
+                Text(pasteAutomatically && model.canPaste ? "↩ Paste   ⌘P Pin   ⌫ Delete" : "↩ Copy   ⌘P Pin   ⌫ Delete")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(Neu.soft)
                     .lineLimit(1).fixedSize()
             }
@@ -1572,6 +1580,7 @@ struct ClipTile: View {
     let selected: Bool
     let pasteAutomatically: Bool
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
+    var canPaste = true                 // macOS lets this app press ⌘V for you
     var renaming = false
     var renameMessage: String?
     var onStartRename: @MainActor () -> Void = {}
@@ -1746,8 +1755,12 @@ struct ClipTile: View {
     }
 
     @ViewBuilder private var menuItems: some View {
-        Button(pasteAutomatically ? "Paste" : "Copy") { onChoose(entry, false) }
-        Button(pasteAutomatically ? "Copy Only" : "Paste") { onChoose(entry, true) }
+        if canPaste {
+            Button(pasteAutomatically ? "Paste" : "Copy") { onChoose(entry, false) }
+            Button(pasteAutomatically ? "Copy Only" : "Paste") { onChoose(entry, true) }
+        } else {
+            Button("Copy") { onChoose(entry, false) }
+        }
         Button(entry.pinned ? "Unpin" : "Pin") { store.togglePin(entry) }
         Button("Rename…") { onStartRename() }
         if entry.kind == .file {
@@ -2085,6 +2098,9 @@ final class HotKeyCenter: ObservableObject {
     private var handlerRef: EventHandlerRef?
     private var tapSource: CFRunLoopSource?
     private var retryTimer: Timer?
+    private var pollTimer: Timer?
+    private var lastPolledFlags: NSEvent.ModifierFlags = []
+    private var lastPresses: UInt32 = 0
     private var recorder: Any?
 
     init(shortcut: Shortcut) {
@@ -2112,12 +2128,15 @@ final class HotKeyCenter: ObservableObject {
             waitingForPermission = false
             return registered
         }
-        // No Accessibility permission yet: keep trying quietly until it's given. macOS's prompt only
-        // appears when you press Allow in the clipboard or in Settings, never by itself.
+        // No Accessibility permission (on a work Mac, only an administrator can give it): ⌘⇧ still works,
+        // by watching the modifier keys instead. Keep trying quietly in case the permission is given later.
+        // macOS's prompt only appears when you press Allow in the clipboard or in Settings, never by itself.
         waitingForPermission = true
+        startPolling()
         let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.startTap() else { return }
+                self.stopPolling()
                 self.waitingForPermission = false
                 self.retryTimer?.invalidate()
                 self.retryTimer = nil
@@ -2157,7 +2176,62 @@ final class HotKeyCenter: ObservableObject {
         return true
     }
 
+    // MARK: ⌘⇧ without Accessibility
+
+    /// Reading which modifier keys are down, and how many keys and clicks there have been, needs no
+    /// permission (unlike seeing which keys they were). That's enough for ⌘⇧: arm when exactly ⌘ and ⇧
+    /// are down, switch when they're let go, and cancel if the key or click count moved in between
+    /// (⌘⇧4, ⌘⇧Z and so on). It looks a few dozen times a second, more often while ⌘ or ⇧ is down.
+    private func startPolling() {
+        guard pollTimer == nil, state.switchInput else { return }
+        lastPolledFlags = Self.modifiersDown()
+        lastPresses = Self.pressCount()
+        schedulePoll(after: 0.05)
+    }
+
+    private func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    private func schedulePoll(after delay: TimeInterval) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        timer.tolerance = delay / 5
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+    }
+
+    private func poll() {
+        guard pollTimer != nil else { return }
+        let flags = Self.modifiersDown()
+        let presses = Self.pressCount()
+        let pressed = presses != lastPresses
+        lastPresses = presses
+        // A key or click while ⌘⇧ was held (cancel before looking at the release)...
+        if pressed { state.cancelChord() }
+        if flags != lastPolledFlags {
+            lastPolledFlags = flags
+            state.modifiersChanged(CGEventFlags(rawValue: UInt64(flags.rawValue)))
+        }
+        // ...or in the same moment ⌘⇧ went down (cancel after arming)
+        if pressed { state.cancelChord() }
+        schedulePoll(after: flags.isDisjoint(with: [.command, .shift]) ? 0.05 : 0.015)
+    }
+
+    private static func modifiersDown() -> NSEvent.ModifierFlags {
+        NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
+            .intersection(Shortcut.modifierKeys)
+    }
+
+    private static func pressCount() -> UInt32 {
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .reduce(UInt32(0)) { $0 &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: $1) }
+    }
+
     private func stop() {
+        stopPolling()
         retryTimer?.invalidate()
         retryTimer = nil
         if let ref = hotKeyRef {
@@ -2511,13 +2585,13 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Shown at the top while macOS doesn't allow pasting and ⌘⇧ yet.
+    /// Shown at the top while macOS doesn't let the app paste for you (⌘⇧ works either way).
     private var permissionCard: some View {
         HStack(spacing: 12) {
             Circle().fill(Neu.accent).frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Permission needed").font(.system(size: 13, weight: .bold, design: .rounded))
-                note("Pasting for you and ⌘⇧ need Accessibility. Press Allow and turn on Clipboard Shelf. If it's already on, remove it with − and add it again.")
+                Text("Clicking copies, then you press ⌘V").font(.system(size: 13, weight: .bold, design: .rounded))
+                note("To paste in one click, press Allow and turn on Clipboard Shelf in Accessibility. On a work Mac, that needs an administrator. Everything else works without it.")
             }
             Spacer(minLength: 4)
             Button("Allow") { ClipboardPopup.askForAccessibility() }.buttonStyle(NeuPillButtonStyle())
