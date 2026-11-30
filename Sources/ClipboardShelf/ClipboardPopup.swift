@@ -15,6 +15,7 @@ final class PopupPanel: NSPanel {
 final class PopupModel: ObservableObject {
     @Published var selectedID: UUID?
     @Published var openCount = 0
+    @Published var canPaste = AXIsProcessTrusted()      // macOS lets this app press ⌘V for you
 
     func selection(in entries: [ClipEntry]) -> ClipEntry? {
         entries.first { $0.id == selectedID } ?? entries.first
@@ -82,6 +83,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     func show(below anchor: NSRect? = nil) {
         model.selectedID = nil
         model.openCount += 1
+        model.canPaste = AXIsProcessTrusted()
         panel.setFrameOrigin(anchor.map(origin(below:)) ?? origin())
         panel.makeKeyAndOrderFront(nil)
         if keyMonitor == nil {
@@ -111,27 +113,77 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     }
 
     // MARK: Where it opens
+    //
+    // Always on the screen you're working on (Mac screen or external monitor), and always fully on it:
+    // clear of the menu bar, the Dock and the notch, whatever the screen's size.
+
+    enum Placement: String, CaseIterable {
+        case textCursor, mouse, center
+        var label: String {
+            switch self {
+            case .textCursor: "Next to the text cursor"
+            case .mouse: "At the mouse pointer"
+            case .center: "In the middle of the screen"
+            }
+        }
+        static var current: Placement {
+            Placement(rawValue: UserDefaults.standard.string(forKey: "popupPlacement") ?? "") ?? .textCursor
+        }
+    }
 
     private func origin() -> NSPoint {
-        let anchor = Caret.rect() ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
-        let area = screen(containing: anchor.origin).visibleFrame
-        var x = anchor.minX - Self.margin - 24
-        var y = anchor.minY - Self.size.height + Self.margin - 6       // just below the cursor
-        if y < area.minY - Self.margin { y = anchor.maxY - Self.margin + 6 }   // no room below: just above it
-        x = min(max(x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin)
-        y = min(max(y, area.minY - Self.margin), area.maxY - Self.size.height + Self.margin)
-        return NSPoint(x: x, y: y)
+        let mouse = NSEvent.mouseLocation
+        let window = FocusedWindow.frame()           // the window you're typing in, if it can be found
+        switch Placement.current {
+        case .mouse:
+            return place(near: NSRect(origin: mouse, size: .zero))
+        case .center:
+            return centered(in: screen(for: window.map { NSPoint(x: $0.midX, y: $0.midY) } ?? mouse).visibleFrame)
+        case .textCursor:
+            if let caret = Caret.rect() { return place(near: caret) }
+            // Some apps (Chrome, Electron apps) don't say where their text cursor is. Then use the mouse,
+            // unless it's on another screen than the window you're typing in: then the middle of that window.
+            if let window, screen(for: NSPoint(x: window.midX, y: window.midY)) != screen(for: mouse) {
+                return centered(in: window)
+            }
+            return place(near: NSRect(origin: mouse, size: .zero))
+        }
+    }
+
+    /// Just below `anchor`, a little to its left; above it when there's no room below.
+    private func place(near anchor: NSRect) -> NSPoint {
+        let area = screen(for: anchor.origin).visibleFrame
+        let x = anchor.minX - Self.margin - 24
+        var y = anchor.minY - Self.size.height + Self.margin - 6
+        if y < area.minY - Self.margin { y = anchor.maxY - Self.margin + 6 }
+        return clamped(NSPoint(x: x, y: y), to: area)
+    }
+
+    private func centered(in rect: NSRect) -> NSPoint {
+        let point = NSPoint(x: rect.midX - Self.size.width / 2, y: rect.midY - Self.size.height / 2)
+        return clamped(point, to: screen(for: NSPoint(x: rect.midX, y: rect.midY)).visibleFrame)
     }
 
     private func origin(below anchor: NSRect) -> NSPoint {
-        let area = screen(containing: anchor.origin).visibleFrame
-        var x = anchor.midX - Self.size.width / 2
-        x = min(max(x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin)
-        return NSPoint(x: x, y: area.maxY - Self.size.height + Self.margin - 6)
+        let area = screen(for: anchor.origin).visibleFrame
+        return clamped(NSPoint(x: anchor.midX - Self.size.width / 2, y: area.maxY - Self.size.height + Self.margin - 6), to: area)
     }
 
-    private func screen(containing point: NSPoint) -> NSScreen {
-        NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main ?? NSScreen.screens[0]
+    /// Moves the popup so the card (not its transparent shadow margin) is fully inside `area`.
+    private func clamped(_ point: NSPoint, to area: NSRect) -> NSPoint {
+        NSPoint(x: min(max(point.x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin),
+                y: min(max(point.y, area.minY - Self.margin), area.maxY - Self.size.height + Self.margin))
+    }
+
+    /// The screen a point is on, or the nearest one (a point can sit in a gap between screens).
+    private func screen(for point: NSPoint) -> NSScreen {
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) { return screen }
+        func distance(_ screen: NSScreen) -> CGFloat {
+            let f = screen.frame
+            let dx = max(f.minX - point.x, 0, point.x - f.maxX), dy = max(f.minY - point.y, 0, point.y - f.maxY)
+            return dx * dx + dy * dy
+        }
+        return NSScreen.screens.min { distance($0) < distance($1) } ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
     // MARK: Scrolling
@@ -161,14 +213,30 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
 
     // MARK: Choosing and keys
 
-    /// Puts the item back on the clipboard and, if that setting is on, pastes it into the app you're using.
+    /// Puts the item back on the clipboard and pastes it into the text field you were typing in, in any app.
     func choose(_ entry: ClipEntry, alternate: Bool) {
         let automatic = UserDefaults.standard.bool(forKey: "pasteAutomatically")
         let paste = alternate ? !automatic : automatic
         store.copy(entry)
         hide()
-        guard paste, AXIsProcessTrusted() else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { Paster.pressCommandV() }
+        guard paste else { return Log.write("copied \(entry.kind.rawValue), not pasting (copy only)") }
+        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        guard AXIsProcessTrusted() else {
+            // Not allowed to press keys for you: say so, instead of quietly only copying
+            Log.write("copied \(entry.kind.rawValue), can't paste into \(app): no Accessibility permission")
+            Self.askForAccessibility()
+            return
+        }
+        Log.write("pasting \(entry.kind.rawValue) into \(app)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { Paster.pressCommandV() }
+    }
+
+    /// Shows macOS's own "allow Clipboard Shelf to control this computer" prompt and the Accessibility settings.
+    static func askForAccessibility() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func openSettings() {
@@ -205,6 +273,25 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
             default: break
             }
         }
+    }
+}
+
+/// The frontmost window of the app you're using, in screen coordinates. Works without any permission:
+/// the window list says where windows are (it's their titles and contents that need permission).
+enum FocusedWindow {
+    static func frame() -> NSRect? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        for info in windows {   // front to back
+            guard (info[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 50, rect.height > 50 else { continue }
+            let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+            return NSRect(x: rect.minX, y: mainHeight - rect.maxY, width: rect.width, height: rect.height)
+        }
+        return nil
     }
 }
 
@@ -248,6 +335,9 @@ struct ClipboardBoard: View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 6)
+            if !model.canPaste {
+                permissionNotice.padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 4)
+            }
             if entries.isEmpty {
                 emptyState.padding(22)
                 Spacer(minLength: 0)
@@ -316,6 +406,24 @@ struct ClipboardBoard: View {
         }
     }
 
+    /// Shown when macOS doesn't allow pasting for you yet, so clicking an item would only copy it.
+    private var permissionNotice: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Neu.accent).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Clicking only copies for now").font(.system(size: 12, weight: .bold, design: .rounded))
+                Text("Allow Clipboard Shelf in Accessibility to paste. If it's already on, turn it off and on.")
+                    .font(.system(size: 10.5)).foregroundStyle(Neu.soft).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button("Allow") { ClipboardPopup.askForAccessibility() }
+                .buttonStyle(NeuPillButtonStyle())
+        }
+        .foregroundStyle(Neu.ink)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).neuPressed(depth: 0.8))
+    }
+
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "doc.on.clipboard").font(.system(size: 28, weight: .medium)).foregroundStyle(Neu.soft)
@@ -367,9 +475,9 @@ struct ClipTile: View {
                     Capsule().fill(Neu.accent).frame(width: 14, height: 4)
                 }
                 Text(entry.kind.label.uppercased())
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 11.5, weight: .black, design: .rounded))
                     .tracking(0.8)
-                    .foregroundStyle(Neu.soft)
+                    .foregroundStyle(Neu.ink)
                 if entry.pinned {
                     Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Neu.accent)
                 }

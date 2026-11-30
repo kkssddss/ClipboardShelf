@@ -370,14 +370,37 @@ final class HotKeyCenter: ObservableObject {
 }
 
 enum Paster {
-    /// Presses ⌘V for you, so the chosen item lands in the app you were using. Needs Accessibility permission.
+    /// Presses ⌘V for you, so the chosen item lands in the text field you were typing in, in any app.
+    /// Needs Accessibility permission. Done the way Maccy does it: keys you're still holding (like ⌃ from ⌃V)
+    /// are held back for a moment so the app sees a clean ⌘V, and the left-⌘ bit is set for apps that check it.
     static func pressCommandV() {
         let key = CGKeyCode(KeyboardLayout.keyCode(typing: "v") ?? UInt16(kVK_ANSI_V))
         let source = CGEventSource(stateID: .combinedSessionState)
+        source?.setLocalEventsFilterDuringSuppressionState(
+            [.permitLocalMouseEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateSuppressionInterval)
+        let commandFlags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x8)
         for isDown in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
-            event?.flags = .maskCommand
-            event?.post(tap: .cgAnnotatedSessionEventTap)
+            event?.flags = commandFlags
+            event?.post(tap: .cgSessionEventTap)
+        }
+    }
+}
+
+/// A short log of what happened, in ~/Library/Logs/Clipboard Shelf.log, to find out why something didn't work.
+enum Log {
+    static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Clipboard Shelf.log")
+
+    static func write(_ message: String) {
+        let line = "\(Date().formatted(.iso8601)) \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            // Keep it small: start over once it passes 200 KB
+            if (try? handle.seekToEnd()) ?? 0 > 200_000 { try? handle.truncate(atOffset: 0) }
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
         }
     }
 }

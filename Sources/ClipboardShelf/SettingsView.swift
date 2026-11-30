@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var hotKeys: HotKeyCenter
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
     @AppStorage("historySize") private var historySize = 50
+    @AppStorage("popupPlacement") private var placement = ClipboardPopup.Placement.textCursor.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var trusted = AXIsProcessTrusted()
     @State private var confirmClear = false
@@ -28,6 +29,9 @@ struct SettingsView: View {
                     Text(hotKeys.message).font(.caption).foregroundStyle(.secondary)
                 }
                 Toggle("Paste into the app you're using when you pick an item", isOn: $pasteAutomatically)
+                Picker("Open the clipboard", selection: $placement) {
+                    ForEach(ClipboardPopup.Placement.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                }
                 Picker("Keep the last", selection: $historySize) {
                     ForEach([25, 50, 100, 200, 500], id: \.self) { Text("\($0) items").tag($0) }
                 }

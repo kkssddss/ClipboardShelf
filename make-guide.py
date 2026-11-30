@@ -63,7 +63,9 @@ This file has **all the source code and every step** you need to make Clipboard 
 - It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
 - It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
+- It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
+- If macOS doesn't allow pasting yet, the clipboard says so at the top, with an **Allow** button.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.
 

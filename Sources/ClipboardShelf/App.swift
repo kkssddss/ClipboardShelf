@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Log.write("started; allowed to paste (Accessibility): \(AXIsProcessTrusted())")
         makeMenuBarButton()
         clips.start()
         popup.onOpenSettings = { [weak self] in self?.showSettings() }
