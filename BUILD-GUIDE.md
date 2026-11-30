@@ -89,7 +89,7 @@ done <<'SUMS'
 ea79fb35a9c73fa822d67efba6b803ace7cebd249b7141b5663d47983247e383 Package.swift
 9973d36b132b451ad4c961bb678579ac46555738002f51141ca7288854d3257d Sources/ClipboardShelf/App.swift
 1c9068da61ab35bf72b61a669315a11a850f0ecc1f5aff8f60c5064625cc637b Sources/ClipboardShelf/ClipStore.swift
-f404b44ff91955d959933bbb1d86b1075bcaa977c11f375c665f142f0a25643d Sources/ClipboardShelf/ClipboardPopup.swift
+59dd2c6bffe2fc6407baacce3d82ad7a14c5a77604147c72aaf30a96116d3923 Sources/ClipboardShelf/ClipboardPopup.swift
 f10ba60d8a690a08787fe6690815ccf8f76aaceb4e3ee9e3a2a3987c914bc2d8 Sources/ClipboardShelf/HotKey.swift
 b5b6e6b652473e3637f97ac0cea966e90140d0024dc1db674972d8a2a90ab109 Sources/ClipboardShelf/InputSwitcher.swift
 678a9d93c05ec383310b874da27cabcfee4365aab75d897adbb2d153c7f58920 Sources/ClipboardShelf/SettingsView.swift
@@ -1685,8 +1685,10 @@ struct ClipTile: View {
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .neuSurface(pressed: selected, depth: hovered ? 1.3 : 1))
+        // The buttons sit in the empty space right of the label, over the card, so showing them on hover
+        // never moves or rewraps the content
         .overlay(alignment: .topTrailing) {
-            if hovered || selected { controls.padding(10) }
+            if hovered || selected { controls.padding(.top, 6).padding(.trailing, 10) }
         }
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onHover { hovered = $0 }
@@ -1760,7 +1762,6 @@ struct ClipTile: View {
                 .foregroundStyle(Neu.ink)
                 .lineLimit(4)
                 .lineSpacing(2)
-                .padding(.trailing, hovered || selected ? 64 : 0)
         }
     }
 

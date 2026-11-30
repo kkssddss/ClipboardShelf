@@ -1567,8 +1567,10 @@ struct ClipTile: View {
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .neuSurface(pressed: selected, depth: hovered ? 1.3 : 1))
+        // The buttons sit in the empty space right of the label, over the card, so showing them on hover
+        // never moves or rewraps the content
         .overlay(alignment: .topTrailing) {
-            if hovered || selected { controls.padding(10) }
+            if hovered || selected { controls.padding(.top, 6).padding(.trailing, 10) }
         }
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onHover { hovered = $0 }
@@ -1642,7 +1644,6 @@ struct ClipTile: View {
                 .foregroundStyle(Neu.ink)
                 .lineLimit(4)
                 .lineSpacing(2)
-                .padding(.trailing, hovered || selected ? 64 : 0)
         }
     }
 
