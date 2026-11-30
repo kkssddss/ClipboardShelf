@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ClotheslineView: View {
+struct LineView: View {
     @ObservedObject var store: LineStore
     var topInset: CGFloat = 0          // height taken by the menu bar at the top of the window
 

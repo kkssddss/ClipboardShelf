@@ -4,31 +4,46 @@ import ServiceManagement
 
 @main
 @MainActor
-struct ClotheslineApp {
+struct ClipboardShelfApp {
     static func main() {
+        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)   // no Dock icon
-        app.run()
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: NSPanel!
     private var statusItem: NSStatusItem!
     private let store = LineStore()
+    private let clips = ClipStore()
+    private let hotKeys = HotKeyCenter(shortcut: .load())
+    private lazy var popup = ClipboardPopup(store: clips)
+    private var settingsWindow: NSWindow?
     private let menu = NSMenu()
+    private let historyItem = NSMenuItem(title: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makePanel()
         makeMenuBarButton()
         store.start()
+        clips.start()
+        popup.onOpenSettings = { [weak self] in self?.showSettings() }
+        hotKeys.onPress = { [weak self] in self?.popup.toggle() }
+        hotKeys.use(hotKeys.shortcut)
+        // The first time: show Settings, so the shortcut and the permission it needs are easy to find
+        if !UserDefaults.standard.bool(forKey: "welcomed") {
+            UserDefaults.standard.set(true, forKey: "welcomed")
+            showSettings()
+        }
     }
 
-    // A transparent, always-on-top window along the top of the screen. The clothesline is drawn inside it.
+    // A transparent, always-on-top window along the top of the screen. The line of screenshots is drawn inside it.
     // It starts at the very top of the screen (covering the menu bar) so pictures can fly all the way off the screen.
     private func makePanel() {
         guard let screen = NSScreen.main else { return }
@@ -45,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hasShadow = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary]  // on every desktop
 
-        let hosting = NSHostingView(rootView: ClotheslineView(store: store, topInset: menuBarHeight))
+        let hosting = NSHostingView(rootView: LineView(store: store, topInset: menuBarHeight))
         hosting.sizingOptions = []              // don't let SwiftUI resize the window
         panel.contentView = hosting
         store.hostView = hosting                // needed to drag files into other apps
@@ -64,6 +79,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         press.onLongPress = { [weak self] in self?.showMenu() }
         button.addSubview(press)
 
+        historyItem.target = self
+        menu.addItem(historyItem)
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(.separator())
@@ -77,7 +98,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showMenu() {
         guard let button = statusItem.button else { return }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        historyItem.title = "Clipboard History (\(hotKeys.shortcut.display))"
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
+    }
+
+    @objc private func showClipboard() {
+        // wait until the menu has closed, so the popup can take the keyboard
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.popup.show() } }
+    }
+
+    @objc private func showSettings() {
+        popup.hide()
+        if settingsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(store: clips, hotKeys: hotKeys)))
+            window.title = "Clipboard Shelf Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if hotKeys.isRecording { hotKeys.finishRecording(with: nil) }
     }
 
     @objc private func toggleLaunchAtLogin() {

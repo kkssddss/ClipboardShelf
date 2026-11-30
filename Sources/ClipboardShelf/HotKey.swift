@@ -1,0 +1,324 @@
+import AppKit
+import Carbon.HIToolbox
+
+// The keyboard shortcut that opens the clipboard popup. fn V by default, and you can change it in Settings.
+//
+// Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
+// Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
+
+/// One key plus modifier keys (fn, ⌃, ⌥, ⇧, ⌘).
+struct Shortcut: Codable, Equatable, Sendable {
+    var keyCode: UInt16
+    var modifiers: UInt
+    var keyLabel: String
+
+    static let standard = Shortcut(
+        keyCode: UInt16(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags.function.rawValue, keyLabel: "V")
+
+    static let modifierKeys: NSEvent.ModifierFlags = [.function, .control, .option, .shift, .command]
+
+    var flags: NSEvent.ModifierFlags { Self.relevantFlags(modifiers, keyCode: keyCode) }
+    var usesFn: Bool { flags.contains(.function) }
+
+    var display: String {
+        var text = flags.contains(.function) ? "fn " : ""
+        if flags.contains(.control) { text += "⌃" }
+        if flags.contains(.option) { text += "⌥" }
+        if flags.contains(.shift) { text += "⇧" }
+        if flags.contains(.command) { text += "⌘" }
+        return text + keyLabel
+    }
+
+    /// F-keys can be used alone. Other keys need fn, ⌃, ⌥ or ⌘ so normal typing isn't swallowed.
+    static let functionKeys: Set<UInt16> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+    /// Arrow keys, F-keys and a few others always report fn, so fn can't be part of a shortcut with them.
+    static let keysWithBuiltInFn: Set<UInt16> = functionKeys.union([123, 124, 125, 126, 115, 116, 117, 119, 121, 114])
+
+    static func relevantFlags(_ raw: UInt, keyCode: UInt16) -> NSEvent.ModifierFlags {
+        var flags = NSEvent.ModifierFlags(rawValue: raw).intersection(modifierKeys)
+        if keysWithBuiltInFn.contains(keyCode) { flags.remove(.function) }
+        return flags
+    }
+
+    func matches(keyCode: UInt16, rawFlags: UInt) -> Bool {
+        keyCode == self.keyCode && Self.relevantFlags(rawFlags, keyCode: keyCode) == flags
+    }
+
+    /// Makes a shortcut from a key press, or nil when the key needs a modifier and has none.
+    static func from(keyCode: UInt16, rawFlags: UInt, characters: String?) -> Shortcut? {
+        let flags = relevantFlags(rawFlags, keyCode: keyCode)
+        let hasModifier = !flags.intersection([.function, .control, .option, .command]).isEmpty
+        guard hasModifier || functionKeys.contains(keyCode) else { return nil }
+        return Shortcut(keyCode: keyCode, modifiers: flags.rawValue, keyLabel: keyName(keyCode, fallback: characters))
+    }
+
+    static func keyName(_ keyCode: UInt16, fallback: String?) -> String {
+        if let name = specialKeyNames[keyCode] { return name }
+        if let character = KeyboardLayout.character(for: keyCode) { return character.uppercased() }
+        if let fallback, !fallback.isEmpty { return fallback.uppercased() }
+        return "Key \(keyCode)"
+    }
+
+    static let specialKeyNames: [UInt16: String] = [
+        36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 117: "⌦", 76: "⌤",
+        123: "←", 124: "→", 125: "↓", 126: "↑", 115: "Home", 119: "End", 116: "Page Up", 121: "Page Down", 114: "Help",
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10",
+        103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
+    ]
+
+    static func load() -> Shortcut {
+        guard let data = UserDefaults.standard.data(forKey: "shortcut"),
+              let shortcut = try? JSONDecoder().decode(Shortcut.self, from: data) else { return .standard }
+        return shortcut
+    }
+
+    func save() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "shortcut")
+    }
+}
+
+enum KeyboardLayout {
+    /// The character a key types on the current keyboard layout, without modifiers.
+    static func character(for keyCode: UInt16) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let layoutData = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
+        var deadKeyState: UInt32 = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let capacity = characters.count
+        var length = 0
+        let status = layoutData.withUnsafeBytes { raw -> OSStatus in
+            guard let layout = raw.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return -1 }
+            return UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                  OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, capacity, &length, &characters)
+        }
+        guard status == noErr, length > 0 else { return nil }
+        let text = String(utf16CodeUnits: characters, count: length)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).isEmpty ? nil : text
+    }
+
+    /// The key that types this letter (V isn't on the same key in every keyboard layout).
+    static func keyCode(typing letter: String) -> UInt16? {
+        (0..<128).map(UInt16.init).first { character(for: $0)?.lowercased() == letter }
+    }
+}
+
+/// What the keyboard callbacks read. They run on the main thread, like the rest of the app.
+final class HotKeyState: @unchecked Sendable {
+    var shortcut = Shortcut.standard
+    var tap: CFMachPort?
+    var swallowedKeyCode: Int64?
+    var onPress: (@MainActor () -> Void)?
+
+    func fire() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.onPress?() } }
+    }
+}
+
+/// Sees every key press (needs Accessibility). Swallows the shortcut so the app in front doesn't also get it.
+private func keyTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent,
+                            _ info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    let pass = Unmanaged.passUnretained(event)
+    guard let info else { return pass }
+    let state = Unmanaged<HotKeyState>.fromOpaque(info).takeUnretainedValue()
+    switch type {
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        if let tap = state.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        return pass
+    case .keyDown:
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        guard state.shortcut.matches(keyCode: UInt16(truncatingIfNeeded: code), rawFlags: UInt(event.flags.rawValue))
+        else { return pass }
+        state.swallowedKeyCode = code
+        if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { state.fire() }
+        return nil
+    case .keyUp:
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        guard state.swallowedKeyCode == code else { return pass }
+        state.swallowedKeyCode = nil
+        return nil
+    default:
+        return pass
+    }
+}
+
+/// Called by the system hot key service for shortcuts without fn.
+private func hotKeyCallback(_ next: EventHandlerCallRef?, _ event: EventRef?, _ info: UnsafeMutableRawPointer?) -> OSStatus {
+    guard let info else { return OSStatus(eventNotHandledErr) }
+    Unmanaged<HotKeyState>.fromOpaque(info).takeUnretainedValue().fire()
+    return noErr
+}
+
+@MainActor
+final class HotKeyCenter: ObservableObject {
+    @Published private(set) var shortcut: Shortcut
+    @Published private(set) var waitingForPermission = false
+    @Published private(set) var isRecording = false
+    @Published var message = ""
+
+    var onPress: @MainActor () -> Void {
+        get { state.onPress ?? {} }
+        set { state.onPress = newValue }
+    }
+
+    private let state = HotKeyState()
+    private var hotKeyRef: EventHotKeyRef?
+    private var handlerRef: EventHandlerRef?
+    private var tapSource: CFRunLoopSource?
+    private var retryTimer: Timer?
+    private var recorder: Any?
+    private var askedForPermission = false
+
+    init(shortcut: Shortcut) {
+        self.shortcut = shortcut
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), hotKeyCallback, 1, &spec,
+                            Unmanaged.passUnretained(state).toOpaque(), &handlerRef)
+    }
+
+    /// Turns a shortcut on. Returns false if another app already uses it.
+    @discardableResult
+    func use(_ newShortcut: Shortcut) -> Bool {
+        stop()
+        shortcut = newShortcut
+        state.shortcut = newShortcut
+        return start()
+    }
+
+    @discardableResult
+    private func start() -> Bool {
+        guard shortcut.usesFn else {
+            waitingForPermission = false
+            return registerHotKey()
+        }
+        if startTap() {
+            waitingForPermission = false
+            return true
+        }
+        // No Accessibility permission yet: ask once, then keep trying quietly until it's given
+        waitingForPermission = true
+        if !askedForPermission {
+            askedForPermission = true
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.startTap() else { return }
+                self.waitingForPermission = false
+                self.retryTimer?.invalidate()
+                self.retryTimer = nil
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        retryTimer = timer
+        return true
+    }
+
+    private func startTap() -> Bool {
+        guard state.tap == nil else { return true }
+        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue) | CGEventMask(1 << CGEventType.keyUp.rawValue)
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
+            callback: keyTapCallback, userInfo: Unmanaged.passUnretained(state).toOpaque()) else { return false }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        state.tap = tap
+        tapSource = source
+        return true
+    }
+
+    private func registerHotKey() -> Bool {
+        var carbonFlags: UInt32 = 0
+        if shortcut.flags.contains(.command) { carbonFlags |= UInt32(cmdKey) }
+        if shortcut.flags.contains(.option) { carbonFlags |= UInt32(optionKey) }
+        if shortcut.flags.contains(.control) { carbonFlags |= UInt32(controlKey) }
+        if shortcut.flags.contains(.shift) { carbonFlags |= UInt32(shiftKey) }
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(UInt32(shortcut.keyCode), carbonFlags, EventHotKeyID(signature: 0x4353_4846, id: 1),
+                                         GetApplicationEventTarget(), 0, &ref)
+        guard status == noErr, let ref else { return false }
+        hotKeyRef = ref
+        return true
+    }
+
+    private func stop() {
+        retryTimer?.invalidate()
+        retryTimer = nil
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        if let tap = state.tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
+            CFMachPortInvalidate(tap)
+            state.tap = nil
+            tapSource = nil
+        }
+    }
+
+    // MARK: Recording a new shortcut in Settings
+
+    func startRecording() {
+        guard recorder == nil else { return }
+        stop()   // so pressing the current shortcut can be recorded too
+        isRecording = true
+        message = "Press the new shortcut. Esc cancels."
+        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.record(event)
+            return nil
+        }
+    }
+
+    private func record(_ event: NSEvent) {
+        let flags = Shortcut.relevantFlags(event.modifierFlags.rawValue, keyCode: event.keyCode)
+        if event.keyCode == UInt16(kVK_Escape), flags.isEmpty {
+            finishRecording(with: nil)
+            return
+        }
+        guard let new = Shortcut.from(keyCode: event.keyCode, rawFlags: event.modifierFlags.rawValue,
+                                      characters: event.charactersIgnoringModifiers) else {
+            NSSound.beep()
+            message = "Hold fn, ⌃, ⌥ or ⌘ while pressing the key (for example fn V or ⌥⌘V)."
+            return
+        }
+        finishRecording(with: new)
+    }
+
+    func finishRecording(with new: Shortcut?) {
+        if let recorder { NSEvent.removeMonitor(recorder) }
+        recorder = nil
+        isRecording = false
+        message = ""
+        guard let new, new != shortcut else {
+            start()
+            return
+        }
+        let old = shortcut
+        if use(new) {
+            new.save()
+        } else {
+            use(old)
+            message = "\(new.display) is already used by another app. Try a different one."
+        }
+    }
+
+    func resetToStandard() {
+        if use(.standard) { Shortcut.standard.save() }
+        message = ""
+    }
+}
+
+enum Paster {
+    /// Presses ⌘V for you, so the chosen item lands in the app you were using. Needs Accessibility permission.
+    static func pressCommandV() {
+        let key = CGKeyCode(KeyboardLayout.keyCode(typing: "v") ?? UInt16(kVK_ANSI_V))
+        let source = CGEventSource(stateID: .combinedSessionState)
+        for isDown in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
+            event?.flags = .maskCommand
+            event?.post(tap: .cgAnnotatedSessionEventTap)
+        }
+    }
+}

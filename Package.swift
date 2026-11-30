@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "Clothesline",
+    name: "ClipboardShelf",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "Clothesline")
+        .executableTarget(name: "ClipboardShelf")
     ]
 )

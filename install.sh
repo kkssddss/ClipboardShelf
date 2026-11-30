@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes Clothesline in one step: writes all the source code to ~/code/Clothesline, then builds, installs and opens it.
+# Makes Clipboard Shelf in one step: writes all the source code to ~/code/ClipboardShelf, then builds, installs and opens it.
 # Usage (in Terminal): bash install.sh
 # To use another folder: bash install.sh /path/to/folder
 set -euo pipefail
@@ -10,56 +10,71 @@ if ! xcode-select -p >/dev/null 2>&1; then
     exit 1
 fi
 
-DIR="${1:-$HOME/code/Clothesline}"
+DIR="${1:-$HOME/code/ClipboardShelf}"
 echo "Writing the source code to $DIR..."
-mkdir -p "$DIR/Sources/Clothesline"
+mkdir -p "$DIR/Sources/ClipboardShelf"
 cd "$DIR"
 
-cat > 'Package.swift' <<'CLOTHESLINE_FILE_END'
+cat > 'Package.swift' <<'CLIPBOARD_SHELF_FILE_END'
 // swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
-    name: "Clothesline",
+    name: "ClipboardShelf",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "Clothesline")
+        .executableTarget(name: "ClipboardShelf")
     ]
 )
-CLOTHESLINE_FILE_END
+CLIPBOARD_SHELF_FILE_END
 
-cat > 'Sources/Clothesline/App.swift' <<'CLOTHESLINE_FILE_END'
+cat > 'Sources/ClipboardShelf/App.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import AppKit
 import SwiftUI
 import ServiceManagement
 
 @main
 @MainActor
-struct ClotheslineApp {
+struct ClipboardShelfApp {
     static func main() {
+        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)   // no Dock icon
-        app.run()
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: NSPanel!
     private var statusItem: NSStatusItem!
     private let store = LineStore()
+    private let clips = ClipStore()
+    private let hotKeys = HotKeyCenter(shortcut: .load())
+    private lazy var popup = ClipboardPopup(store: clips)
+    private var settingsWindow: NSWindow?
     private let menu = NSMenu()
+    private let historyItem = NSMenuItem(title: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makePanel()
         makeMenuBarButton()
         store.start()
+        clips.start()
+        popup.onOpenSettings = { [weak self] in self?.showSettings() }
+        hotKeys.onPress = { [weak self] in self?.popup.toggle() }
+        hotKeys.use(hotKeys.shortcut)
+        // The first time: show Settings, so the shortcut and the permission it needs are easy to find
+        if !UserDefaults.standard.bool(forKey: "welcomed") {
+            UserDefaults.standard.set(true, forKey: "welcomed")
+            showSettings()
+        }
     }
 
-    // A transparent, always-on-top window along the top of the screen. The clothesline is drawn inside it.
+    // A transparent, always-on-top window along the top of the screen. The line of screenshots is drawn inside it.
     // It starts at the very top of the screen (covering the menu bar) so pictures can fly all the way off the screen.
     private func makePanel() {
         guard let screen = NSScreen.main else { return }
@@ -76,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hasShadow = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary]  // on every desktop
 
-        let hosting = NSHostingView(rootView: ClotheslineView(store: store, topInset: menuBarHeight))
+        let hosting = NSHostingView(rootView: LineView(store: store, topInset: menuBarHeight))
         hosting.sizingOptions = []              // don't let SwiftUI resize the window
         panel.contentView = hosting
         store.hostView = hosting                // needed to drag files into other apps
@@ -95,6 +110,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         press.onLongPress = { [weak self] in self?.showMenu() }
         button.addSubview(press)
 
+        historyItem.target = self
+        menu.addItem(historyItem)
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(.separator())
@@ -108,7 +129,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showMenu() {
         guard let button = statusItem.button else { return }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        historyItem.title = "Clipboard History (\(hotKeys.shortcut.display))"
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
+    }
+
+    @objc private func showClipboard() {
+        // wait until the menu has closed, so the popup can take the keyboard
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.popup.show() } }
+    }
+
+    @objc private func showSettings() {
+        popup.hide()
+        if settingsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(store: clips, hotKeys: hotKeys)))
+            window.title = "Clipboard Shelf Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if hotKeys.isRecording { hotKeys.finishRecording(with: nil) }
     }
 
     @objc private func toggleLaunchAtLogin() {
@@ -160,9 +206,1724 @@ final class PressView: NSView {
         onLongPress()
     }
 }
-CLOTHESLINE_FILE_END
+CLIPBOARD_SHELF_FILE_END
 
-cat > 'Sources/Clothesline/LineStore.swift' <<'CLOTHESLINE_FILE_END'
+cat > 'Sources/ClipboardShelf/ClipStore.swift' <<'CLIPBOARD_SHELF_FILE_END'
+import AppKit
+import CryptoKit
+import UniformTypeIdentifiers
+
+// Clipboard history: everything you copy is saved here, in every format the app that copied it offered,
+// so putting it back works exactly like the original copy.
+
+/// One format of one clipboard item, e.g. plain text, RTF, PNG or a file link.
+typealias Format = (type: String, data: Data)
+
+/// The clipboard format names this app cares about.
+enum PasteType {
+    static let plainText = "public.utf8-plain-text"
+    static let utf16Text = "public.utf16-plain-text"
+    static let rtf = "public.rtf"
+    static let rtfd = "com.apple.flat-rtfd"
+    static let html = "public.html"
+    static let webArchive = "com.apple.webarchive"
+    static let png = "public.png"
+    static let tiff = "public.tiff"
+    static let jpeg = "public.jpeg"
+    static let heic = "public.heic"
+    static let gif = "com.compuserve.gif"
+    static let webp = "org.webmproject.webp"
+    static let pdf = "com.adobe.pdf"
+    static let fileURL = "public.file-url"
+    static let url = "public.url"
+    static let urlName = "public.url-name"
+    static let color = "com.apple.cocoa.pasteboard.color"
+    static let source = "org.nspasteboard.source"      // which app put it on the clipboard
+
+    static let images = [png, jpeg, heic, gif, webp, tiff, pdf]
+    static let rich = [rtfd, rtf, html, webArchive]
+}
+
+/// What kind of thing was copied. It decides how the item looks in the popup.
+enum ClipKind: String, Codable, Sendable {
+    case text, richText, link, image, file, color, other
+
+    var label: String {
+        switch self {
+        case .text: "Text"
+        case .richText: "Rich text"
+        case .link: "Link"
+        case .image: "Image"
+        case .file: "File"
+        case .color: "Color"
+        case .other: "Other"
+        }
+    }
+}
+
+/// One thing you copied. The copied data itself is kept in files next to the history list.
+struct ClipEntry: Identifiable, Codable, Equatable, Sendable {
+    let id: UUID
+    var date: Date
+    var kind: ClipKind
+    var title: String          // plain-text summary
+    var detail: String         // e.g. "1,204 characters", "PNG · 1.2 MB", "3 files"
+    var appName: String?       // the app it was copied from
+    var appBundleID: String?
+    var hash: String           // same content → same hash, so copying it again doesn't add a duplicate
+    var pinned: Bool
+    var types: [[String]]      // the saved formats, for each clipboard item
+    var byteSize: Int
+}
+
+/// The content shown for an item, loaded from disk when needed.
+enum ClipContent {
+    case text(String)
+    case image(NSImage)
+    case files([URL])
+    case color(NSColor)
+    case link(URL)
+    case formats([String])
+}
+
+@MainActor
+final class ClipStore: ObservableObject {
+    @Published private(set) var entries: [ClipEntry] = []
+    @Published var paused = UserDefaults.standard.bool(forKey: "pauseHistory") {
+        didSet { UserDefaults.standard.set(paused, forKey: "pauseHistory") }
+    }
+
+    nonisolated static let defaultFolder = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Clipboard Shelf", isDirectory: true)
+
+    let folder: URL
+    private var lastChange = -1
+    private var timer: Timer?
+    private var thumbnails: [UUID: NSImage] = [:]
+    private var fileCache: [UUID: [URL]] = [:]
+    private var colorCache: [UUID: NSColor] = [:]
+    private var appIcons: [String: NSImage] = [:]
+
+    init(folder: URL = ClipStore.defaultFolder) {
+        self.folder = folder
+        load()
+    }
+
+    var maxEntries: Int {
+        let value = UserDefaults.standard.integer(forKey: "historySize")
+        return value > 0 ? value : 50
+    }
+
+    // MARK: Watching the clipboard
+
+    func start() {
+        poll()
+        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func poll() {
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.changeCount != lastChange else { return }
+        lastChange = pasteboard.changeCount
+        guard !paused else { return }
+        let app = NSWorkspace.shared.frontmostApplication
+        capture(from: pasteboard, appName: app?.localizedName, appBundleID: app?.bundleIdentifier)
+    }
+
+    /// Things password managers and similar apps mark as private or temporary. These are never saved.
+    static let privateMarkers: Set<String> = [
+        "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType",
+        "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType", "com.typeit4me.clipping",
+        "Pasteboard generator type", "net.antelle.keeweb",
+    ]
+    static let maxFormatBytes = 64 << 20
+    static let maxEntryBytes = 128 << 20
+    static let coreTypes: Set<String> = [
+        PasteType.plainText, PasteType.rtf, PasteType.rtfd, PasteType.html, PasteType.png, PasteType.jpeg,
+        PasteType.heic, PasteType.gif, PasteType.pdf, PasteType.fileURL, PasteType.url, PasteType.urlName, PasteType.color,
+    ]
+
+    nonisolated static var ownBundleID: String { Bundle.main.bundleIdentifier ?? "local.clipboardshelf" }
+
+    /// True when the clipboard holds something this app just put back from the history.
+    static func isOwnRestore(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.string(forType: NSPasteboard.PasteboardType(PasteType.source)) == ownBundleID
+    }
+
+    @discardableResult
+    func capture(from pasteboard: NSPasteboard, appName: String?, appBundleID: String?) -> ClipEntry? {
+        guard let pasteboardItems = pasteboard.pasteboardItems, !pasteboardItems.isEmpty,
+              !Self.isOwnRestore(pasteboard) else { return nil }
+        let allTypes = Set(pasteboardItems.flatMap { $0.types.map(\.rawValue) })
+        guard allTypes.isDisjoint(with: Self.privateMarkers) else { return nil }
+
+        var items: [[Format]] = pasteboardItems.map { item in
+            var formats: [Format] = []
+            for type in item.types {
+                guard let data = item.data(forType: type), data.count <= Self.maxFormatBytes else { continue }
+                formats.append((type: type.rawValue, data: data))
+            }
+            return Self.compactImages(formats)
+        }.filter { !$0.isEmpty }
+        guard !items.isEmpty else { return nil }
+
+        // Very big copies keep only the common formats
+        if Self.total(items) > Self.maxEntryBytes {
+            items = items.map { $0.filter { Self.coreTypes.contains($0.type) } }.filter { !$0.isEmpty }
+            guard !items.isEmpty, Self.total(items) <= Self.maxEntryBytes else { return nil }
+        }
+
+        // Copied the same thing again: move it to the top instead of adding it twice
+        let hash = Self.hash(items)
+        if let index = entries.firstIndex(where: { $0.hash == hash }) {
+            var entry = entries.remove(at: index)
+            entry.date = Date()
+            if appName != nil { entry.appName = appName; entry.appBundleID = appBundleID }
+            entries.insert(entry, at: 0)
+            saveIndex()
+            return entry
+        }
+
+        let summary = Self.summarize(items)
+        let entry = ClipEntry(
+            id: UUID(), date: Date(), kind: summary.kind, title: summary.title, detail: summary.detail,
+            appName: appName, appBundleID: appBundleID, hash: hash, pinned: false,
+            types: items.map { $0.map(\.type) }, byteSize: Self.total(items))
+        let dir = directory(for: entry)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for (i, formats) in items.enumerated() {
+                for (j, format) in formats.enumerated() {
+                    try format.data.write(to: dir.appendingPathComponent("\(i)-\(j).bin"))
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            return nil
+        }
+        if summary.kind == .image, let image = Self.firstImage(items), let thumb = Self.thumbnailPNG(from: image.data) {
+            try? thumb.write(to: dir.appendingPathComponent("thumb.png"))
+        }
+        entries.insert(entry, at: 0)
+        trim()
+        saveIndex()
+        return entry
+    }
+
+    // MARK: Putting things back
+
+    /// Puts an item back on the clipboard, in all its original formats, and moves it to the top.
+    func copy(_ entry: ClipEntry, to pasteboard: NSPasteboard = .general) {
+        let items = formats(for: entry).filter { !$0.isEmpty }
+        guard !items.isEmpty else { return }
+        pasteboard.clearContents()
+        let objects = items.enumerated().map { index, formats -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for format in formats where format.type != PasteType.source {
+                item.setData(format.data, forType: NSPasteboard.PasteboardType(format.type))
+            }
+            // Pictures were saved as PNG; older apps also want TIFF
+            if let png = formats.first(where: { $0.type == PasteType.png })?.data,
+               !formats.contains(where: { $0.type == PasteType.tiff }),
+               let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+            if index == 0 { item.setString(Self.ownBundleID, forType: NSPasteboard.PasteboardType(PasteType.source)) }
+            return item
+        }
+        pasteboard.writeObjects(objects)
+        moveToTop(entry.id)
+    }
+
+    private func moveToTop(_ id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        var entry = entries.remove(at: index)
+        entry.date = Date()
+        entries.insert(entry, at: 0)
+        saveIndex()
+    }
+
+    // MARK: Pin, delete, clear
+
+    func togglePin(_ entry: ClipEntry) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        entries[index].pinned.toggle()
+        trim()
+        saveIndex()
+    }
+
+    func delete(_ entry: ClipEntry) {
+        entries.removeAll { $0.id == entry.id }
+        removeFiles(of: entry)
+        saveIndex()
+    }
+
+    /// Deletes everything except pinned items.
+    func clearHistory() {
+        let removed = entries.filter { !$0.pinned }
+        entries.removeAll { !$0.pinned }
+        for entry in removed { removeFiles(of: entry) }
+        saveIndex()
+    }
+
+    func applyHistorySize() {
+        trim()
+        saveIndex()
+    }
+
+    /// Keeps the newest unpinned items up to the history size. Pinned items always stay.
+    private func trim() {
+        let limit = maxEntries
+        var unpinned = 0
+        var removed: [ClipEntry] = []
+        entries.removeAll { entry in
+            guard !entry.pinned else { return false }
+            unpinned += 1
+            guard unpinned > limit else { return false }
+            removed.append(entry)
+            return true
+        }
+        for entry in removed { removeFiles(of: entry) }
+    }
+
+    // MARK: Reading saved items
+
+    func formats(for entry: ClipEntry) -> [[Format]] {
+        let dir = directory(for: entry)
+        return entry.types.enumerated().map { i, types in
+            types.enumerated().compactMap { j, type in
+                (try? Data(contentsOf: dir.appendingPathComponent("\(i)-\(j).bin"))).map { (type: type, data: $0) }
+            }
+        }
+    }
+
+    func content(for entry: ClipEntry) -> ClipContent {
+        let items = formats(for: entry)
+        switch entry.kind {
+        case .text, .richText:
+            if let text = Self.plainText(items) ?? Self.attributedText(items)?.string { return .text(text) }
+        case .link:
+            if let url = Self.plainText(items).flatMap(Self.webURL) ?? Self.linkURL(items) { return .link(url) }
+        case .image:
+            if let image = Self.firstImage(items).flatMap({ NSImage(data: $0.data) }) { return .image(image) }
+        case .file:
+            return .files(fileURLs(for: entry))
+        case .color:
+            if let color = color(for: entry) { return .color(color) }
+        case .other:
+            break
+        }
+        return .formats(formatNames(for: entry))
+    }
+
+    func thumbnail(for entry: ClipEntry) -> NSImage? {
+        if let cached = thumbnails[entry.id] { return cached }
+        guard let image = NSImage(contentsOf: directory(for: entry).appendingPathComponent("thumb.png")) else { return nil }
+        thumbnails[entry.id] = image
+        return image
+    }
+
+    func fileURLs(for entry: ClipEntry) -> [URL] {
+        if let cached = fileCache[entry.id] { return cached }
+        let urls = Self.fileURLs(in: formats(for: entry))
+        fileCache[entry.id] = urls
+        return urls
+    }
+
+    func color(for entry: ClipEntry) -> NSColor? {
+        if let cached = colorCache[entry.id] { return cached }
+        guard let data = Self.first(PasteType.color, in: formats(for: entry)), let color = Self.decodeColor(data) else { return nil }
+        colorCache[entry.id] = color
+        return color
+    }
+
+    func appIcon(_ bundleID: String?) -> NSImage? {
+        guard let bundleID else { return nil }
+        if let cached = appIcons[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        appIcons[bundleID] = icon
+        return icon
+    }
+
+    func formatNames(for entry: ClipEntry) -> [String] {
+        Self.formatNames(entry.types.flatMap { $0 })
+    }
+
+    // MARK: Saving
+
+    private var itemsFolder: URL { folder.appendingPathComponent("items", isDirectory: true) }
+    private var indexFile: URL { folder.appendingPathComponent("history.json") }
+
+    private func directory(for entry: ClipEntry) -> URL {
+        itemsFolder.appendingPathComponent(entry.id.uuidString, isDirectory: true)
+    }
+
+    private func removeFiles(of entry: ClipEntry) {
+        try? FileManager.default.removeItem(at: directory(for: entry))
+        thumbnails[entry.id] = nil
+        fileCache[entry.id] = nil
+        colorCache[entry.id] = nil
+    }
+
+    private func load() {
+        if let data = try? Data(contentsOf: indexFile),
+           let saved = try? JSONDecoder().decode([ClipEntry].self, from: data) {
+            entries = saved.filter { FileManager.default.fileExists(atPath: directory(for: $0).path) }
+        }
+        // Remove saved data that no history item points to any more
+        let known = Set(entries.map(\.id.uuidString))
+        let folders = (try? FileManager.default.contentsOfDirectory(at: itemsFolder, includingPropertiesForKeys: nil)) ?? []
+        for dir in folders where !known.contains(dir.lastPathComponent) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    private func saveIndex() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(entries) {
+            try? data.write(to: indexFile, options: .atomic)
+        }
+    }
+
+    // MARK: Understanding what was copied
+
+    struct Summary {
+        var kind: ClipKind
+        var title: String
+        var detail: String
+    }
+
+    static func summarize(_ items: [[Format]]) -> Summary {
+        let files = fileURLs(in: items)
+        if !files.isEmpty {
+            let names = files.map(\.lastPathComponent)
+            let title = names.count <= 3
+                ? names.joined(separator: ", ")
+                : names.prefix(3).joined(separator: ", ") + " and \(names.count - 3) more"
+            let detail = files.count == 1 ? abbreviate(files[0].deletingLastPathComponent().path) : "\(files.count) files"
+            return Summary(kind: .file, title: title, detail: detail)
+        }
+        if let data = first(PasteType.color, in: items), let color = decodeColor(data) {
+            return Summary(kind: .color, title: hex(color), detail: rgb(color))
+        }
+        if let text = plainText(items), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let url = webURL(text) {
+                return Summary(kind: .link, title: url.absoluteString, detail: url.host() ?? "Link")
+            }
+            let rich = PasteType.rich.contains { first($0, in: items) != nil }
+            return Summary(kind: rich ? .richText : .text, title: oneLine(text), detail: textStats(text))
+        }
+        if let image = firstImage(items) {
+            let size = imageSize(image.data).map { "\($0.width) × \($0.height)" }
+            let bytes = ByteCountFormatter.string(fromByteCount: Int64(image.data.count), countStyle: .file)
+            return Summary(kind: .image, title: size.map { "Image, \($0)" } ?? "Image",
+                           detail: "\(formatName(image.type)) · \(bytes)")
+        }
+        if let url = linkURL(items) {
+            return Summary(kind: .link, title: url.absoluteString, detail: url.host() ?? "Link")
+        }
+        if let text = attributedText(items)?.string.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return Summary(kind: .richText, title: oneLine(text), detail: textStats(text))
+        }
+        let names = formatNames(items.flatMap { $0.map(\.type) })
+        return Summary(kind: .other, title: names.prefix(3).joined(separator: ", "),
+                       detail: "\(names.count) format\(names.count == 1 ? "" : "s")")
+    }
+
+    static func first(_ type: String, in items: [[Format]]) -> Data? {
+        for formats in items {
+            if let format = formats.first(where: { $0.type == type }) { return format.data }
+        }
+        return nil
+    }
+
+    static func plainText(_ items: [[Format]]) -> String? {
+        if let data = first(PasteType.plainText, in: items) { return String(data: data, encoding: .utf8) }
+        if let data = first(PasteType.utf16Text, in: items) { return String(data: data, encoding: .utf16) }
+        return nil
+    }
+
+    static func attributedText(_ items: [[Format]]) -> NSAttributedString? {
+        if let data = first(PasteType.rtfd, in: items), let text = NSAttributedString(rtfd: data, documentAttributes: nil) {
+            return text
+        }
+        if let data = first(PasteType.rtf, in: items), let text = NSAttributedString(rtf: data, documentAttributes: nil) {
+            return text
+        }
+        if let data = first(PasteType.html, in: items), var html = String(data: data, encoding: .utf8) {
+            // Don't let reading it load pictures, styles or scripts from the internet
+            for pattern in ["<img[^>]*>", "<script[\\s\\S]*?</script>", "<link[^>]*>", "<iframe[\\s\\S]*?</iframe>", "url\\([^)]*\\)"] {
+                html = html.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+            }
+            return try? NSAttributedString(
+                data: Data(html.utf8),
+                options: [.documentType: NSAttributedString.DocumentType.html,
+                          .characterEncoding: String.Encoding.utf8.rawValue],
+                documentAttributes: nil)
+        }
+        return nil
+    }
+
+    static func firstImage(_ items: [[Format]]) -> Format? {
+        for type in PasteType.images {
+            if let data = first(type, in: items) { return (type: type, data: data) }
+        }
+        return nil
+    }
+
+    static func imageSize(_ data: Data) -> (width: Int, height: Int)? {
+        if let rep = NSBitmapImageRep(data: data) { return (rep.pixelsWide, rep.pixelsHigh) }
+        if let image = NSImage(data: data) { return (Int(image.size.width), Int(image.size.height)) }
+        return nil
+    }
+
+    static func fileURLs(in items: [[Format]]) -> [URL] {
+        items.compactMap { formats in
+            guard let data = formats.first(where: { $0.type == PasteType.fileURL })?.data,
+                  let text = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)),
+                  let url = URL(string: text) else { return nil }
+            // Finder copies "file reference" links; turn them into normal paths
+            return (url as NSURL).filePathURL ?? url
+        }
+    }
+
+    static func linkURL(_ items: [[Format]]) -> URL? {
+        guard let data = first(PasteType.url, in: items),
+              let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let url = URL(string: text), url.scheme != nil, !url.isFileURL else { return nil }
+        return url
+    }
+
+    static func webURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), url.host() != nil else { return nil }
+        return url
+    }
+
+    static func decodeColor(_ data: Data) -> NSColor? {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("ClipboardShelf.color"))
+        pasteboard.clearContents()
+        pasteboard.setData(data, forType: .color)
+        return NSColor(from: pasteboard)
+    }
+
+    static func hex(_ color: NSColor) -> String {
+        guard let c = color.usingColorSpace(.sRGB) else { return "Color" }
+        return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+    }
+
+    static func rgb(_ color: NSColor) -> String {
+        guard let c = color.usingColorSpace(.sRGB) else { return "" }
+        var text = "RGB \(byte(c.redComponent)), \(byte(c.greenComponent)), \(byte(c.blueComponent))"
+        if c.alphaComponent < 1 { text += ", \(Int((c.alphaComponent * 100).rounded()))% opacity" }
+        return text
+    }
+
+    private static func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
+
+    static func oneLine(_ text: String) -> String {
+        let words = text.prefix(20_000).split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+        return String(words.joined(separator: " ").prefix(2_000))
+    }
+
+    static func textStats(_ text: String) -> String {
+        let english = Locale(identifier: "en_US")
+        let count = text.count
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        let characters = "\(count.formatted(.number.locale(english))) character\(count == 1 ? "" : "s")"
+        return lines > 1 ? characters + ", \(lines.formatted(.number.locale(english))) lines" : characters
+    }
+
+    static func abbreviate(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
+
+    static func formatName(_ type: String) -> String {
+        switch type {
+        case PasteType.plainText, PasteType.utf16Text, "NSStringPboardType", "public.utf16-external-plain-text":
+            return "Plain text"
+        case PasteType.rtf, "NeXT Rich Text Format v1.0 pasteboard type": return "RTF"
+        case PasteType.rtfd, "com.apple.rtfd", "NeXT RTFD pasteboard type": return "RTFD"
+        case PasteType.html, "Apple HTML pasteboard type": return "HTML"
+        case PasteType.webArchive, "Apple Web Archive pasteboard type": return "Web archive"
+        case PasteType.png, "Apple PNG pasteboard type": return "PNG"
+        case PasteType.tiff, "NeXT TIFF v4.0 pasteboard type": return "TIFF"
+        case PasteType.jpeg: return "JPEG"
+        case PasteType.heic: return "HEIC"
+        case PasteType.gif: return "GIF"
+        case PasteType.webp: return "WebP"
+        case PasteType.pdf, "Apple PDF pasteboard type": return "PDF"
+        case PasteType.fileURL, "NSFilenamesPboardType": return "File"
+        case PasteType.url, "Apple URL pasteboard type": return "URL"
+        case PasteType.urlName: return "URL title"
+        case PasteType.color: return "Color"
+        default:
+            if type.hasPrefix("dyn.") { return "App data" }
+            return UTType(type)?.localizedDescription ?? type
+        }
+    }
+
+    static func formatNames(_ types: [String]) -> [String] {
+        var seen = Set<String>()
+        return types.filter { $0 != PasteType.source }.map(formatName).filter { seen.insert($0).inserted }
+    }
+
+    /// A copied picture often comes as a huge uncompressed TIFF. Keep it as PNG instead.
+    static func compactImages(_ formats: [Format]) -> [Format] {
+        guard let tiffIndex = formats.firstIndex(where: { $0.type == PasteType.tiff }) else { return formats }
+        var result = formats
+        if !result.contains(where: { $0.type == PasteType.png }) {
+            guard let png = NSBitmapImageRep(data: result[tiffIndex].data)?.representation(using: .png, properties: [:])
+            else { return formats }
+            result.append((type: PasteType.png, data: png))
+        }
+        result.remove(at: tiffIndex)
+        return result
+    }
+
+    static func total(_ items: [[Format]]) -> Int {
+        items.reduce(0) { sum, formats in formats.reduce(sum) { $0 + $1.data.count } }
+    }
+
+    static func hash(_ items: [[Format]]) -> String {
+        var hasher = SHA256()
+        for formats in items {
+            for format in formats.sorted(by: { $0.type < $1.type }) where format.type != PasteType.source {
+                hasher.update(data: Data(format.type.utf8))
+                hasher.update(data: format.data)
+            }
+            hasher.update(data: Data([0]))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func thumbnailPNG(from data: Data, maxSide: CGFloat = 360) -> Data? {
+        guard let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        let width = max(1, Int((image.size.width * scale).rounded()))
+        let height = max(1, Int((image.size.height * scale).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+}
+CLIPBOARD_SHELF_FILE_END
+
+cat > 'Sources/ClipboardShelf/ClipboardPopup.swift' <<'CLIPBOARD_SHELF_FILE_END'
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+// The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with fn V.
+// It looks like a real clipboard: a hardboard with a metal clip, holding paper notes for text,
+// photo prints for pictures, manila folders for files and paint chips for colors.
+
+final class PopupPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class PopupModel: ObservableObject {
+    @Published var selectedID: UUID?
+    @Published var hoveredID: UUID?
+    @Published var openCount = 0
+
+    func selection(in entries: [ClipEntry]) -> ClipEntry? {
+        entries.first { $0.id == selectedID } ?? entries.first
+    }
+
+    func move(by step: Int, in entries: [ClipEntry]) {
+        guard !entries.isEmpty else { return }
+        let current = entries.firstIndex { $0.id == selectedID } ?? 0
+        selectedID = entries[min(max(current + step, 0), entries.count - 1)].id
+    }
+}
+
+@MainActor
+final class ClipboardPopup: NSObject, NSWindowDelegate {
+    static let size = NSSize(width: 380, height: 540)
+
+    let store: ClipStore
+    let model = PopupModel()
+    var onOpenSettings: @MainActor () -> Void = {}
+    private let panel: PopupPanel
+    private var keyMonitor: Any?
+
+    init(store: ClipStore) {
+        self.store = store
+        panel = PopupPanel(contentRect: NSRect(origin: .zero, size: Self.size),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        super.init()
+        panel.level = .popUpMenu                 // above the line of screenshots at the top of the screen
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false                  // the board draws its own shadow
+        panel.acceptsMouseMovedEvents = true
+        panel.delegate = self
+        let board = ClipboardBoard(
+            store: store, model: model,
+            onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
+            onSettings: { [weak self] in self?.openSettings() })
+        let hosting = NSHostingView(rootView: board)
+        hosting.frame = NSRect(origin: .zero, size: Self.size)
+        hosting.sizingOptions = []
+        panel.contentView = hosting
+    }
+
+    var isVisible: Bool { panel.isVisible }
+
+    func toggle() {
+        if isVisible { hide() } else { show() }
+    }
+
+    func show() {
+        model.selectedID = nil
+        model.hoveredID = nil
+        model.openCount += 1
+        panel.setFrameOrigin(origin())
+        panel.makeKeyAndOrderFront(nil)
+        if keyMonitor == nil {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.window === self.panel else { return event }
+                self.handleKey(event)
+                return nil
+            }
+        }
+    }
+
+    func hide() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        panel.orderOut(nil)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        hide()
+    }
+
+    /// Opens next to the text cursor, like on Windows, or next to the mouse when there's no text cursor.
+    private func origin() -> NSPoint {
+        let size = Self.size
+        let anchor = Caret.rect() ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
+        let screen = NSScreen.screens.first { $0.frame.contains(anchor.origin) } ?? NSScreen.main ?? NSScreen.screens[0]
+        let area = screen.visibleFrame
+        var x = anchor.minX - 30
+        var y = anchor.minY - size.height + 6        // just below the cursor
+        if y < area.minY { y = anchor.maxY - 6 }     // no room below: just above it
+        x = min(max(x, area.minX), area.maxX - size.width)
+        y = min(max(y, area.minY), area.maxY - size.height)
+        return NSPoint(x: x, y: y)
+    }
+
+    /// Puts the item back on the clipboard and, if that setting is on, pastes it into the app you're using.
+    func choose(_ entry: ClipEntry, alternate: Bool) {
+        let automatic = UserDefaults.standard.bool(forKey: "pasteAutomatically")
+        let paste = alternate ? !automatic : automatic
+        store.copy(entry)
+        hide()
+        guard paste, AXIsProcessTrusted() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { Paster.pressCommandV() }
+    }
+
+    private func openSettings() {
+        hide()
+        onOpenSettings()
+    }
+
+    private func handleKey(_ event: NSEvent) {
+        let entries = store.entries
+        let command = event.modifierFlags.contains(.command)
+        switch Int(event.keyCode) {
+        case kVK_DownArrow: model.move(by: 1, in: entries)
+        case kVK_UpArrow: model.move(by: -1, in: entries)
+        case kVK_PageDown: model.move(by: 5, in: entries)
+        case kVK_PageUp: model.move(by: -5, in: entries)
+        case kVK_Home: model.selectedID = entries.first?.id
+        case kVK_End: model.selectedID = entries.last?.id
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if let entry = model.selection(in: entries) { choose(entry, alternate: command) }
+        case kVK_Escape:
+            hide()
+        case kVK_Delete, kVK_ForwardDelete:
+            guard let entry = model.selection(in: entries) else { return }
+            model.selectedID = entry.id
+            model.move(by: 1, in: entries)              // select the next one
+            if model.selectedID == entry.id { model.move(by: -1, in: entries) }
+            store.delete(entry)
+        default:
+            guard command else { return }
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "p": if let entry = model.selection(in: entries) { store.togglePin(entry) }
+            case ",": openSettings()
+            case "w": hide()
+            default: break
+            }
+        }
+    }
+}
+
+/// Where the text cursor is in the app you're using, read through Accessibility.
+enum Caret {
+    static func rect() -> NSRect? {
+        guard AXIsProcessTrusted() else { return nil }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.15)
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, "AXFocusedUIElement" as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let field = focused as! AXUIElement
+        var range: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, "AXSelectedTextRange" as CFString, &range) == .success,
+              let range else { return nil }
+        var bounds: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(field, "AXBoundsForRange" as CFString, range, &bounds) == .success,
+              let bounds, CFGetTypeID(bounds) == AXValueGetTypeID() else { return nil }
+        var rect = CGRect.zero
+        guard AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.height > 0, rect.origin != .zero else { return nil }
+        // Accessibility measures from the top of the main screen; windows are placed from the bottom
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        let flipped = NSRect(x: rect.minX, y: mainHeight - rect.maxY, width: max(rect.width, 1), height: rect.height)
+        return NSScreen.screens.contains { $0.frame.intersects(flipped) } ? flipped : nil
+    }
+}
+
+// MARK: - The board
+
+struct ClipboardBoard: View {
+    @ObservedObject var store: ClipStore
+    @ObservedObject var model: PopupModel
+    let onChoose: @MainActor (ClipEntry, Bool) -> Void
+    let onSettings: @MainActor () -> Void
+    @AppStorage("pasteAutomatically") private var pasteAutomatically = true
+
+    var body: some View {
+        let entries = store.entries
+        let selected = model.selection(in: entries)?.id
+        ZStack(alignment: .top) {
+            Hardboard()
+                .padding(.top, 18).padding(.horizontal, 10).padding(.bottom, 20)
+            VStack(spacing: 0) {
+                header
+                    .padding(.top, 66).padding(.horizontal, 28).padding(.bottom, 6)
+                if entries.isEmpty {
+                    StickyNote().padding(.top, 34)
+                    Spacer(minLength: 0)
+                } else {
+                    list(entries, selected: selected)
+                }
+                footer
+                    .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 34)
+            }
+            MetalClip().padding(.top, 2)
+        }
+        .frame(width: ClipboardPopup.size.width, height: ClipboardPopup.size.height)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("Clipboard")
+                .font(.system(size: 18, weight: .bold, design: .serif))
+                .engraved()
+            if store.paused {
+                Text("Paused")
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(Color(hex: 0xB3261E))
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color(hex: 0xB3261E), lineWidth: 1.2))
+                    .rotationEffect(.degrees(-4))
+            }
+            Spacer()
+            let canClear = store.entries.contains { !$0.pinned }
+            Button("Clear all") { store.clearHistory() }
+                .buttonStyle(PaperButtonStyle())
+                .disabled(!canClear)
+                .opacity(canClear ? 1 : 0.55)
+            Button { onSettings() } label: { Image(systemName: "gearshape.fill") }
+                .buttonStyle(MetalButtonStyle())
+                .help("Settings")
+        }
+    }
+
+    private func list(_ entries: [ClipEntry], selected: UUID?) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    ForEach(entries) { entry in
+                        ClipCard(store: store, entry: entry, selected: entry.id == selected,
+                                 hovered: entry.id == model.hoveredID, pasteAutomatically: pasteAutomatically,
+                                 onChoose: onChoose)
+                            .id(entry.id)
+                            .onHover { inside in
+                                if inside {
+                                    model.hoveredID = entry.id
+                                } else if model.hoveredID == entry.id {
+                                    model.hoveredID = nil
+                                }
+                            }
+                            .onTapGesture { onChoose(entry, false) }
+                    }
+                }
+                .padding(.horizontal, 28).padding(.vertical, 12)
+            }
+            .scrollIndicators(.never)
+            .mask(
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.025),
+                                       .init(color: .black, location: 0.975), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom))
+            .onChange(of: model.selectedID) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
+            .onChange(of: model.openCount) {
+                if let first = entries.first { proxy.scrollTo(first.id, anchor: .top) }
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            hint("↩", pasteAutomatically ? "Paste" : "Copy")
+            hint("⌘↩", pasteAutomatically ? "Copy only" : "Paste")
+            hint("⌘P", "Pin")
+            hint("⌫", "Delete")
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 10.5, weight: .semibold))
+        .engraved()
+    }
+
+    private func hint(_ keys: String, _ label: String) -> some View {
+        HStack(spacing: 3) {
+            Text(keys).fontWeight(.heavy)
+            Text(label)
+        }
+    }
+}
+
+// MARK: - One copied item
+
+struct ClipCard: View {
+    let store: ClipStore
+    let entry: ClipEntry
+    let selected: Bool
+    let hovered: Bool
+    let pasteAutomatically: Bool
+    let onChoose: @MainActor (ClipEntry, Bool) -> Void
+
+    static let ink = Color(hex: 0x2B2722)
+    static let pencil = Color(hex: 0x7A7264)
+    static let linkBlue = Color(hex: 0x1F5FBF)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            content
+            meta
+        }
+        .padding(.horizontal, entry.kind == .image ? 8 : 12)
+        .padding(.top, entry.kind == .image ? 8 : 11)
+        .padding(.bottom, entry.kind == .image ? 7 : 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CardBackground(kind: entry.kind, lifted: hovered || selected))
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color(hex: 0x2F7CF6), lineWidth: 2.5)
+                    .padding(-4)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if entry.pinned { Pushpin().offset(x: -6, y: -8) }
+        }
+        .overlay(alignment: .topTrailing) {
+            if hovered || selected { controls.padding(6) }
+        }
+        .offset(y: hovered ? -1 : 0)
+        .animation(.easeOut(duration: 0.12), value: hovered)
+        .contentShape(Rectangle())
+        .contextMenu { menuItems }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch entry.kind {
+        case .image:
+            if let image = store.thumbnail(for: entry) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .overlay(Rectangle().strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
+                    .frame(maxWidth: .infinity, maxHeight: 140)
+            } else {
+                Text(entry.title).foregroundStyle(Self.ink)
+            }
+        case .file:
+            HStack(spacing: 10) {
+                if let url = store.fileURLs(for: entry).first {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                        .resizable().frame(width: 34, height: 34)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(2)
+                    Text(entry.detail).font(.system(size: 10.5)).foregroundStyle(Self.pencil).lineLimit(1)
+                }
+            }
+            .foregroundStyle(Self.ink)
+        case .color:
+            VStack(alignment: .leading, spacing: 7) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color(nsColor: store.color(for: entry) ?? .gray))
+                    .frame(height: 44)
+                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(entry.title).font(.system(size: 13, weight: .bold, design: .monospaced))
+                    Text(entry.detail).font(.system(size: 10.5)).foregroundStyle(Self.pencil)
+                }
+                .foregroundStyle(Self.ink)
+            }
+        case .link:
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: "globe").font(.system(size: 16)).foregroundStyle(Self.linkBlue)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.detail).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Self.ink)
+                    Text(entry.title).font(.system(size: 11.5)).underline().foregroundStyle(Self.linkBlue).lineLimit(2)
+                }
+            }
+        case .other:
+            HStack(spacing: 8) {
+                Image(systemName: "shippingbox").font(.system(size: 15))
+                Text(entry.title).font(.system(size: 12.5)).lineLimit(2)
+            }
+            .foregroundStyle(Self.ink)
+        case .text, .richText:
+            Text(entry.title)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Self.ink)
+                .lineLimit(4)
+                .lineSpacing(1.5)
+                .padding(.trailing, hovered || selected ? 50 : 0)
+        }
+    }
+
+    private var meta: some View {
+        HStack(spacing: 5) {
+            if let icon = store.appIcon(entry.appBundleID) {
+                Image(nsImage: icon).resizable().frame(width: 13, height: 13)
+            }
+            Text([entry.kind.label, entry.appName, timeAgo(entry.date)].compactMap { $0 }.joined(separator: " · "))
+                .lineLimit(1)
+        }
+        .font(.system(size: 10.5))
+        .foregroundStyle(Self.pencil)
+        .padding(.horizontal, entry.kind == .image ? 3 : 0)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 5) {
+            Button { store.togglePin(entry) } label: { Image(systemName: entry.pinned ? "pin.slash.fill" : "pin.fill") }
+                .buttonStyle(MetalButtonStyle())
+                .help(entry.pinned ? "Unpin" : "Pin")
+            Menu { menuItems } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 22, height: 22)
+                .background(MetalDisc())
+                .help("More")
+        }
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button(pasteAutomatically ? "Paste" : "Copy") { onChoose(entry, false) }
+        Button(pasteAutomatically ? "Copy Only" : "Paste") { onChoose(entry, true) }
+        Button(entry.pinned ? "Unpin" : "Pin") { store.togglePin(entry) }
+        if entry.kind == .file {
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(store.fileURLs(for: entry)) }
+        }
+        if entry.kind == .link, let url = URL(string: entry.title) {
+            Button("Open Link") { NSWorkspace.shared.open(url) }
+        }
+        Divider()
+        Button("Delete", role: .destructive) { store.delete(entry) }
+    }
+}
+
+func timeAgo(_ date: Date) -> String {
+    let seconds = Date().timeIntervalSince(date)
+    if seconds < 60 { return "just now" }
+    if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
+    if Calendar.current.isDateInToday(date) { return "\(Int(seconds / 3600)) h ago" }
+    if Calendar.current.isDateInYesterday(date) { return "yesterday" }
+    return date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))
+}
+
+// MARK: - Materials
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255, opacity: opacity)
+    }
+}
+
+extension View {
+    /// Text pressed into the board: dark, with a light edge underneath.
+    func engraved() -> some View {
+        foregroundStyle(Color(hex: 0x3E2610, opacity: 0.85))
+            .shadow(color: .white.opacity(0.35), radius: 0, x: 0, y: 1)
+    }
+}
+
+/// Small repeatable random numbers, so textures look the same every time.
+struct SeededRandom {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 | 1 }
+    mutating func next() -> Double {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Double(state >> 11) / Double(1 << 53)
+    }
+}
+
+/// The brown pressed-wood board of a clipboard.
+struct Hardboard: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        shape
+            .fill(LinearGradient(colors: [Color(hex: 0xC99F6E), Color(hex: 0xB4864F), Color(hex: 0xA4773F)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(Speckles(seed: 7, count: 2600, darkOpacity: 0.11, lightOpacity: 0.07, streaks: 90).clipShape(shape))
+            .overlay(shape.fill(RadialGradient(colors: [.white.opacity(0.2), .clear], center: .topLeading,
+                                               startRadius: 0, endRadius: 360)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .black.opacity(0.25)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1.5))
+            .overlay(shape.stroke(Color(hex: 0x6B4520), lineWidth: 1))
+            .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
+    }
+}
+
+/// Fine dots and grain lines for wood and paper.
+struct Speckles: View {
+    let seed: UInt64
+    let count: Int
+    let darkOpacity: Double
+    let lightOpacity: Double
+    var streaks = 0
+
+    var body: some View {
+        Canvas { context, size in
+            var random = SeededRandom(seed: seed)
+            for _ in 0..<streaks {
+                let y = random.next() * size.height
+                let x = random.next() * size.width
+                var line = Path()
+                line.move(to: CGPoint(x: x - 60, y: y))
+                line.addLine(to: CGPoint(x: x + 60 + random.next() * 80, y: y + random.next() * 2 - 1))
+                context.stroke(line, with: .color(.black.opacity(0.035)), lineWidth: 0.6)
+            }
+            for _ in 0..<count {
+                let x = random.next() * size.width
+                let y = random.next() * size.height
+                let r = 0.4 + random.next() * 0.9
+                let dark = random.next() < 0.6
+                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
+                             with: .color(dark ? .black.opacity(darkOpacity) : .white.opacity(lightOpacity)))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The steel clip at the top of the board.
+struct MetalClip: View {
+    static let steel = LinearGradient(
+        stops: [.init(color: Color(hex: 0xFDFDFE), location: 0), .init(color: Color(hex: 0xD7DBE1), location: 0.35),
+                .init(color: Color(hex: 0xA0A7B1), location: 0.75), .init(color: Color(hex: 0xC9CED5), location: 1)],
+        startPoint: .top, endPoint: .bottom)
+    static let darkSteel = LinearGradient(
+        stops: [.init(color: Color(hex: 0xF4F5F7), location: 0), .init(color: Color(hex: 0xBFC5CD), location: 0.45),
+                .init(color: Color(hex: 0x8C939D), location: 1)],
+        startPoint: .top, endPoint: .bottom)
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            // the plate riveted to the board
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Self.steel)
+                .frame(width: 176, height: 32)
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color(hex: 0x6E757E), lineWidth: 0.8))
+                .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.9)).frame(width: 156, height: 1).padding(.top, 2) }
+                .overlay { HStack { Rivet(); Spacer(); Rivet() }.padding(.horizontal, 13) }
+                .shadow(color: .black.opacity(0.45), radius: 2.5, y: 2.5)
+                .padding(.top, 20)
+            // the lever you press, with its finger hole
+            ClipLever()
+                .fill(Self.darkSteel, style: FillStyle(eoFill: true))
+                .overlay(ClipLever().stroke(Color(hex: 0x5F666F), lineWidth: 0.8))
+                .overlay(alignment: .top) {
+                    Capsule().fill(.white.opacity(0.8)).frame(width: 60, height: 1).padding(.top, 1.5)
+                }
+                .frame(width: 116, height: 46)
+                .shadow(color: .black.opacity(0.4), radius: 3, y: 3)
+        }
+        .frame(width: 180, height: 58, alignment: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+struct ClipLever: Shape {
+    func path(in r: CGRect) -> Path {
+        var path = Path()
+        let top: CGFloat = 14          // how much narrower the top is on each side
+        path.move(to: CGPoint(x: r.minX + top + 8, y: r.minY))
+        path.addLine(to: CGPoint(x: r.maxX - top - 8, y: r.minY))
+        path.addQuadCurve(to: CGPoint(x: r.maxX - top, y: r.minY + 8), control: CGPoint(x: r.maxX - top, y: r.minY))
+        path.addLine(to: CGPoint(x: r.maxX, y: r.maxY - 7))
+        path.addQuadCurve(to: CGPoint(x: r.maxX - 7, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
+        path.addLine(to: CGPoint(x: r.minX + 7, y: r.maxY))
+        path.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - 7), control: CGPoint(x: r.minX, y: r.maxY))
+        path.addLine(to: CGPoint(x: r.minX + top, y: r.minY + 8))
+        path.addQuadCurve(to: CGPoint(x: r.minX + top + 8, y: r.minY), control: CGPoint(x: r.minX + top, y: r.minY))
+        path.closeSubpath()
+        path.addRoundedRect(in: CGRect(x: r.midX - 26, y: r.minY + 8, width: 52, height: 12),
+                            cornerSize: CGSize(width: 6, height: 6))
+        return path
+    }
+}
+
+struct Rivet: View {
+    var body: some View {
+        Circle()
+            .fill(RadialGradient(colors: [.white, Color(hex: 0xA3AAB3), Color(hex: 0x5E646C)],
+                                 center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0.3, endRadius: 5))
+            .frame(width: 8, height: 8)
+            .shadow(color: .black.opacity(0.35), radius: 0.5, y: 0.5)
+    }
+}
+
+struct MetalDisc: View {
+    var body: some View {
+        Circle()
+            .fill(MetalClip.steel)
+            .overlay(Circle().strokeBorder(Color(hex: 0x7C838C), lineWidth: 0.6))
+            .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+    }
+}
+
+struct MetalButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(Color(hex: 0x3D434B))
+            .frame(width: 22, height: 22)
+            .background(MetalDisc())
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+    }
+}
+
+struct PaperButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(Color(hex: 0x3A3226))
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(LinearGradient(colors: [Color(hex: 0xFFFEF8), Color(hex: 0xEDE6D3)], startPoint: .top, endPoint: .bottom))
+                    .shadow(color: .black.opacity(configuration.isPressed ? 0.15 : 0.35),
+                            radius: configuration.isPressed ? 0.5 : 1.5, y: configuration.isPressed ? 0.5 : 1.5))
+            .offset(y: configuration.isPressed ? 1 : 0)
+    }
+}
+
+/// Paper for text and links, a glossy print for pictures, a manila folder for files.
+struct CardBackground: View {
+    let kind: ClipKind
+    let lifted: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            if kind == .file {
+                // the folder's tab sticks out at the top
+                UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
+                    .fill(Color(hex: 0xF0D394))
+                    .frame(width: 86, height: 14)
+                    .offset(x: 10, y: -7)
+            }
+            shape
+                .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+                .overlay(Speckles(seed: kind == .file ? 3 : 11, count: 260, darkOpacity: 0.05, lightOpacity: 0.0).clipShape(shape))
+                .overlay(shape.strokeBorder(Color.black.opacity(0.07), lineWidth: 0.5))
+        }
+        .shadow(color: .black.opacity(0.32), radius: lifted ? 2.5 : 1.2, y: lifted ? 2.5 : 1.2)
+        .shadow(color: .black.opacity(lifted ? 0.28 : 0.16), radius: lifted ? 10 : 5, y: lifted ? 7 : 3)
+    }
+
+    private var colors: [Color] {
+        switch kind {
+        case .file: [Color(hex: 0xF6DEA6), Color(hex: 0xEAC985)]
+        case .image: [Color.white, Color(hex: 0xF3F3F1)]
+        default: [Color(hex: 0xFFFEF8), Color(hex: 0xF5F0E1)]
+        }
+    }
+}
+
+struct Pushpin: View {
+    var body: some View {
+        ZStack {
+            Ellipse().fill(Color.black.opacity(0.3)).frame(width: 12, height: 6).offset(x: 4, y: 8).blur(radius: 1.5)
+            Circle()
+                .fill(RadialGradient(colors: [Color(hex: 0xFF8A80), Color(hex: 0xD32F2F), Color(hex: 0x8E1515)],
+                                     center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0.5, endRadius: 9))
+                .frame(width: 16, height: 16)
+            Circle().fill(Color.white.opacity(0.75)).frame(width: 4, height: 4).offset(x: -3, y: -3)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Shown when nothing has been copied yet.
+struct StickyNote: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Nothing copied yet").font(.custom("Noteworthy", size: 18).weight(.bold))
+            Text("Copy some text, a picture, a link or a file, and it will show up here.")
+                .font(.custom("Noteworthy", size: 14))
+        }
+        .foregroundStyle(Color(hex: 0x3B3320))
+        .padding(16)
+        .frame(width: 236, alignment: .leading)
+        .background(
+            LinearGradient(colors: [Color(hex: 0xFFF59D), Color(hex: 0xFBE76A)], startPoint: .top, endPoint: .bottom)
+                .shadow(color: .black.opacity(0.35), radius: 4, y: 3))
+        .rotationEffect(.degrees(-2.5))
+    }
+}
+CLIPBOARD_SHELF_FILE_END
+
+cat > 'Sources/ClipboardShelf/HotKey.swift' <<'CLIPBOARD_SHELF_FILE_END'
+import AppKit
+import Carbon.HIToolbox
+
+// The keyboard shortcut that opens the clipboard popup. fn V by default, and you can change it in Settings.
+//
+// Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
+// Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
+
+/// One key plus modifier keys (fn, ⌃, ⌥, ⇧, ⌘).
+struct Shortcut: Codable, Equatable, Sendable {
+    var keyCode: UInt16
+    var modifiers: UInt
+    var keyLabel: String
+
+    static let standard = Shortcut(
+        keyCode: UInt16(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags.function.rawValue, keyLabel: "V")
+
+    static let modifierKeys: NSEvent.ModifierFlags = [.function, .control, .option, .shift, .command]
+
+    var flags: NSEvent.ModifierFlags { Self.relevantFlags(modifiers, keyCode: keyCode) }
+    var usesFn: Bool { flags.contains(.function) }
+
+    var display: String {
+        var text = flags.contains(.function) ? "fn " : ""
+        if flags.contains(.control) { text += "⌃" }
+        if flags.contains(.option) { text += "⌥" }
+        if flags.contains(.shift) { text += "⇧" }
+        if flags.contains(.command) { text += "⌘" }
+        return text + keyLabel
+    }
+
+    /// F-keys can be used alone. Other keys need fn, ⌃, ⌥ or ⌘ so normal typing isn't swallowed.
+    static let functionKeys: Set<UInt16> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+    /// Arrow keys, F-keys and a few others always report fn, so fn can't be part of a shortcut with them.
+    static let keysWithBuiltInFn: Set<UInt16> = functionKeys.union([123, 124, 125, 126, 115, 116, 117, 119, 121, 114])
+
+    static func relevantFlags(_ raw: UInt, keyCode: UInt16) -> NSEvent.ModifierFlags {
+        var flags = NSEvent.ModifierFlags(rawValue: raw).intersection(modifierKeys)
+        if keysWithBuiltInFn.contains(keyCode) { flags.remove(.function) }
+        return flags
+    }
+
+    func matches(keyCode: UInt16, rawFlags: UInt) -> Bool {
+        keyCode == self.keyCode && Self.relevantFlags(rawFlags, keyCode: keyCode) == flags
+    }
+
+    /// Makes a shortcut from a key press, or nil when the key needs a modifier and has none.
+    static func from(keyCode: UInt16, rawFlags: UInt, characters: String?) -> Shortcut? {
+        let flags = relevantFlags(rawFlags, keyCode: keyCode)
+        let hasModifier = !flags.intersection([.function, .control, .option, .command]).isEmpty
+        guard hasModifier || functionKeys.contains(keyCode) else { return nil }
+        return Shortcut(keyCode: keyCode, modifiers: flags.rawValue, keyLabel: keyName(keyCode, fallback: characters))
+    }
+
+    static func keyName(_ keyCode: UInt16, fallback: String?) -> String {
+        if let name = specialKeyNames[keyCode] { return name }
+        if let character = KeyboardLayout.character(for: keyCode) { return character.uppercased() }
+        if let fallback, !fallback.isEmpty { return fallback.uppercased() }
+        return "Key \(keyCode)"
+    }
+
+    static let specialKeyNames: [UInt16: String] = [
+        36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "⎋", 117: "⌦", 76: "⌤",
+        123: "←", 124: "→", 125: "↓", 126: "↑", 115: "Home", 119: "End", 116: "Page Up", 121: "Page Down", 114: "Help",
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10",
+        103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
+    ]
+
+    static func load() -> Shortcut {
+        guard let data = UserDefaults.standard.data(forKey: "shortcut"),
+              let shortcut = try? JSONDecoder().decode(Shortcut.self, from: data) else { return .standard }
+        return shortcut
+    }
+
+    func save() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "shortcut")
+    }
+}
+
+enum KeyboardLayout {
+    /// The character a key types on the current keyboard layout, without modifiers.
+    static func character(for keyCode: UInt16) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let layoutData = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
+        var deadKeyState: UInt32 = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let capacity = characters.count
+        var length = 0
+        let status = layoutData.withUnsafeBytes { raw -> OSStatus in
+            guard let layout = raw.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return -1 }
+            return UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                  OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, capacity, &length, &characters)
+        }
+        guard status == noErr, length > 0 else { return nil }
+        let text = String(utf16CodeUnits: characters, count: length)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).isEmpty ? nil : text
+    }
+
+    /// The key that types this letter (V isn't on the same key in every keyboard layout).
+    static func keyCode(typing letter: String) -> UInt16? {
+        (0..<128).map(UInt16.init).first { character(for: $0)?.lowercased() == letter }
+    }
+}
+
+/// What the keyboard callbacks read. They run on the main thread, like the rest of the app.
+final class HotKeyState: @unchecked Sendable {
+    var shortcut = Shortcut.standard
+    var tap: CFMachPort?
+    var swallowedKeyCode: Int64?
+    var onPress: (@MainActor () -> Void)?
+
+    func fire() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.onPress?() } }
+    }
+}
+
+/// Sees every key press (needs Accessibility). Swallows the shortcut so the app in front doesn't also get it.
+private func keyTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent,
+                            _ info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    let pass = Unmanaged.passUnretained(event)
+    guard let info else { return pass }
+    let state = Unmanaged<HotKeyState>.fromOpaque(info).takeUnretainedValue()
+    switch type {
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        if let tap = state.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        return pass
+    case .keyDown:
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        guard state.shortcut.matches(keyCode: UInt16(truncatingIfNeeded: code), rawFlags: UInt(event.flags.rawValue))
+        else { return pass }
+        state.swallowedKeyCode = code
+        if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { state.fire() }
+        return nil
+    case .keyUp:
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        guard state.swallowedKeyCode == code else { return pass }
+        state.swallowedKeyCode = nil
+        return nil
+    default:
+        return pass
+    }
+}
+
+/// Called by the system hot key service for shortcuts without fn.
+private func hotKeyCallback(_ next: EventHandlerCallRef?, _ event: EventRef?, _ info: UnsafeMutableRawPointer?) -> OSStatus {
+    guard let info else { return OSStatus(eventNotHandledErr) }
+    Unmanaged<HotKeyState>.fromOpaque(info).takeUnretainedValue().fire()
+    return noErr
+}
+
+@MainActor
+final class HotKeyCenter: ObservableObject {
+    @Published private(set) var shortcut: Shortcut
+    @Published private(set) var waitingForPermission = false
+    @Published private(set) var isRecording = false
+    @Published var message = ""
+
+    var onPress: @MainActor () -> Void {
+        get { state.onPress ?? {} }
+        set { state.onPress = newValue }
+    }
+
+    private let state = HotKeyState()
+    private var hotKeyRef: EventHotKeyRef?
+    private var handlerRef: EventHandlerRef?
+    private var tapSource: CFRunLoopSource?
+    private var retryTimer: Timer?
+    private var recorder: Any?
+    private var askedForPermission = false
+
+    init(shortcut: Shortcut) {
+        self.shortcut = shortcut
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), hotKeyCallback, 1, &spec,
+                            Unmanaged.passUnretained(state).toOpaque(), &handlerRef)
+    }
+
+    /// Turns a shortcut on. Returns false if another app already uses it.
+    @discardableResult
+    func use(_ newShortcut: Shortcut) -> Bool {
+        stop()
+        shortcut = newShortcut
+        state.shortcut = newShortcut
+        return start()
+    }
+
+    @discardableResult
+    private func start() -> Bool {
+        guard shortcut.usesFn else {
+            waitingForPermission = false
+            return registerHotKey()
+        }
+        if startTap() {
+            waitingForPermission = false
+            return true
+        }
+        // No Accessibility permission yet: ask once, then keep trying quietly until it's given
+        waitingForPermission = true
+        if !askedForPermission {
+            askedForPermission = true
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.startTap() else { return }
+                self.waitingForPermission = false
+                self.retryTimer?.invalidate()
+                self.retryTimer = nil
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        retryTimer = timer
+        return true
+    }
+
+    private func startTap() -> Bool {
+        guard state.tap == nil else { return true }
+        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue) | CGEventMask(1 << CGEventType.keyUp.rawValue)
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
+            callback: keyTapCallback, userInfo: Unmanaged.passUnretained(state).toOpaque()) else { return false }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        state.tap = tap
+        tapSource = source
+        return true
+    }
+
+    private func registerHotKey() -> Bool {
+        var carbonFlags: UInt32 = 0
+        if shortcut.flags.contains(.command) { carbonFlags |= UInt32(cmdKey) }
+        if shortcut.flags.contains(.option) { carbonFlags |= UInt32(optionKey) }
+        if shortcut.flags.contains(.control) { carbonFlags |= UInt32(controlKey) }
+        if shortcut.flags.contains(.shift) { carbonFlags |= UInt32(shiftKey) }
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(UInt32(shortcut.keyCode), carbonFlags, EventHotKeyID(signature: 0x4353_4846, id: 1),
+                                         GetApplicationEventTarget(), 0, &ref)
+        guard status == noErr, let ref else { return false }
+        hotKeyRef = ref
+        return true
+    }
+
+    private func stop() {
+        retryTimer?.invalidate()
+        retryTimer = nil
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        if let tap = state.tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
+            CFMachPortInvalidate(tap)
+            state.tap = nil
+            tapSource = nil
+        }
+    }
+
+    // MARK: Recording a new shortcut in Settings
+
+    func startRecording() {
+        guard recorder == nil else { return }
+        stop()   // so pressing the current shortcut can be recorded too
+        isRecording = true
+        message = "Press the new shortcut. Esc cancels."
+        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.record(event)
+            return nil
+        }
+    }
+
+    private func record(_ event: NSEvent) {
+        let flags = Shortcut.relevantFlags(event.modifierFlags.rawValue, keyCode: event.keyCode)
+        if event.keyCode == UInt16(kVK_Escape), flags.isEmpty {
+            finishRecording(with: nil)
+            return
+        }
+        guard let new = Shortcut.from(keyCode: event.keyCode, rawFlags: event.modifierFlags.rawValue,
+                                      characters: event.charactersIgnoringModifiers) else {
+            NSSound.beep()
+            message = "Hold fn, ⌃, ⌥ or ⌘ while pressing the key (for example fn V or ⌥⌘V)."
+            return
+        }
+        finishRecording(with: new)
+    }
+
+    func finishRecording(with new: Shortcut?) {
+        if let recorder { NSEvent.removeMonitor(recorder) }
+        recorder = nil
+        isRecording = false
+        message = ""
+        guard let new, new != shortcut else {
+            start()
+            return
+        }
+        let old = shortcut
+        if use(new) {
+            new.save()
+        } else {
+            use(old)
+            message = "\(new.display) is already used by another app. Try a different one."
+        }
+    }
+
+    func resetToStandard() {
+        if use(.standard) { Shortcut.standard.save() }
+        message = ""
+    }
+}
+
+enum Paster {
+    /// Presses ⌘V for you, so the chosen item lands in the app you were using. Needs Accessibility permission.
+    static func pressCommandV() {
+        let key = CGKeyCode(KeyboardLayout.keyCode(typing: "v") ?? UInt16(kVK_ANSI_V))
+        let source = CGEventSource(stateID: .combinedSessionState)
+        for isDown in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
+            event?.flags = .maskCommand
+            event?.post(tap: .cgAnnotatedSessionEventTap)
+        }
+    }
+}
+CLIPBOARD_SHELF_FILE_END
+
+cat > 'Sources/ClipboardShelf/SettingsView.swift' <<'CLIPBOARD_SHELF_FILE_END'
+import ServiceManagement
+import SwiftUI
+
+struct SettingsView: View {
+    @ObservedObject var store: ClipStore
+    @ObservedObject var hotKeys: HotKeyCenter
+    @AppStorage("pasteAutomatically") private var pasteAutomatically = true
+    @AppStorage("historySize") private var historySize = 50
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var trusted = AXIsProcessTrusted()
+    @State private var confirmClear = false
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Form {
+            Section("Clipboard history") {
+                LabeledContent("Shortcut") {
+                    HStack(spacing: 8) {
+                        Button(hotKeys.isRecording ? "Press keys…" : hotKeys.shortcut.display) {
+                            if hotKeys.isRecording { hotKeys.finishRecording(with: nil) } else { hotKeys.startRecording() }
+                        }
+                        .frame(minWidth: 96)
+                        Button("Reset") { hotKeys.resetToStandard() }
+                            .disabled(hotKeys.isRecording || hotKeys.shortcut == .standard)
+                    }
+                }
+                if !hotKeys.message.isEmpty {
+                    Text(hotKeys.message).font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle("Paste into the app you're using when you pick an item", isOn: $pasteAutomatically)
+                Picker("Keep the last", selection: $historySize) {
+                    ForEach([25, 50, 100, 200, 500], id: \.self) { Text("\($0) items").tag($0) }
+                }
+                Toggle("Pause clipboard history", isOn: $store.paused)
+                LabeledContent("\(store.entries.count) items saved") {
+                    Button("Clear History…") { confirmClear = true }
+                }
+                Text("Pinned items are always kept. Passwords copied from password managers are never saved.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !trusted {
+                Section("Permission needed") {
+                    Text("The fn shortcut and pasting for you need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
+                        .font(.callout)
+                    Button("Open Accessibility Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+            }
+            Section("General") {
+                Toggle("Open at login", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 470)
+        .fixedSize(horizontal: false, vertical: true)
+        .onReceive(tick) { _ in trusted = AXIsProcessTrusted() }
+        .onChange(of: historySize) { store.applyHistorySize() }
+        .confirmationDialog("Clear clipboard history?", isPresented: $confirmClear) {
+            Button("Clear History", role: .destructive) { store.clearHistory() }
+        } message: {
+            Text("This deletes every item except pinned ones. It can't be undone.")
+        }
+    }
+
+    private func setLaunchAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            NSSound.beep()
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+CLIPBOARD_SHELF_FILE_END
+
+cat > 'Sources/ClipboardShelf/LineStore.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import AppKit
 import SwiftUI
 import QuickLookThumbnailing
@@ -196,9 +1957,9 @@ final class LineStore: ObservableObject {
     private var thumbs: [URL: NSImage] = [:]                         // thumbnails, cached once made
     private var lastClipboardChange = NSPasteboard.general.changeCount
 
-    // Clipboard-only screenshots are saved here (a Clothesline folder in Pictures)
+    // Clipboard-only screenshots are saved here (a "Clipboard Shelf" folder in Pictures)
     let clipboardFolder = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Pictures/Clothesline", isDirectory: true)
+        .appendingPathComponent("Pictures/Clipboard Shelf", isDirectory: true)
 
     func start() {
         Task {
@@ -242,9 +2003,11 @@ final class LineStore: ObservableObject {
 
         // Only plain images count: that's what a screenshot on the clipboard looks like.
         // Things copied from web pages or Finder come with a URL, file or text, so they don't count.
+        // Pictures put back from the clipboard history aren't new screenshots either.
         let types = Set(pasteboard.types ?? [])
         let notScreenshot: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .html, .string, .rtf]
-        guard types.contains(.png) || types.contains(.tiff),
+        guard !ClipStore.isOwnRestore(pasteboard),
+              types.contains(.png) || types.contains(.tiff),
               notScreenshot.allSatisfy({ !types.contains($0) }),
               let data = pngData(from: pasteboard) else { return }
 
@@ -337,7 +2100,7 @@ final class LineStore: ObservableObject {
 
     // MARK: Dragging files into other apps (WeChat, Word...)
 
-    weak var hostView: NSView?                 // the view the clothesline lives in, needed to start a drag
+    weak var hostView: NSView?                 // the view the line lives in, needed to start a drag
     private let dragSource = FileDragSource()
 
     // returns true if the drag started
@@ -363,13 +2126,13 @@ final class FileDragSource: NSObject, NSDraggingSource {
         context == .outsideApplication ? .copy : []
     }
 }
-CLOTHESLINE_FILE_END
+CLIPBOARD_SHELF_FILE_END
 
-cat > 'Sources/Clothesline/ClotheslineView.swift' <<'CLOTHESLINE_FILE_END'
+cat > 'Sources/ClipboardShelf/LineView.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ClotheslineView: View {
+struct LineView: View {
     @ObservedObject var store: LineStore
     var topInset: CGFloat = 0          // height taken by the menu bar at the top of the window
 
@@ -663,9 +2426,9 @@ struct HangingCard: View {
         }
     }
 }
-CLOTHESLINE_FILE_END
+CLIPBOARD_SHELF_FILE_END
 
-cat > 'Sources/Clothesline/Rope.swift' <<'CLOTHESLINE_FILE_END'
+cat > 'Sources/ClipboardShelf/Rope.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import SwiftUI
 
 // The rope's shape: high at both ends, sagging in the middle
@@ -701,9 +2464,9 @@ struct RopeShape: Shape {
         return path
     }
 }
-CLOTHESLINE_FILE_END
+CLIPBOARD_SHELF_FILE_END
 
-cat > 'Sources/Clothesline/Animals.swift' <<'CLOTHESLINE_FILE_END'
+cat > 'Sources/ClipboardShelf/Animals.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import SwiftUI
 import Observation
 
@@ -1025,21 +2788,21 @@ struct AnimalPainter {
               blue: Double(value & 0xff) / 255)
     }
 }
-CLOTHESLINE_FILE_END
+CLIPBOARD_SHELF_FILE_END
 
-cat > 'build-app.sh' <<'CLOTHESLINE_FILE_END'
+cat > 'build-app.sh' <<'CLIPBOARD_SHELF_FILE_END'
 #!/bin/bash
-# Packages the program as Clothesline.app, installs it in Applications, and reopens it
+# Packages the program as "Clipboard Shelf.app", installs it in Applications, and reopens it
 # Usage: run ./build-app.sh in the project folder
 set -euo pipefail
 cd "$(dirname "$0")"
 
 swift build -c release
 
-APP=".build/Clothesline.app"
+APP=".build/Clipboard Shelf.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp .build/release/Clothesline "$APP/Contents/MacOS/Clothesline"
+cp .build/release/ClipboardShelf "$APP/Contents/MacOS/ClipboardShelf"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1047,23 +2810,25 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Clothesline</string>
+    <string>Clipboard Shelf</string>
+    <key>CFBundleDisplayName</key>
+    <string>Clipboard Shelf</string>
     <key>CFBundleIdentifier</key>
-    <string>local.clothesline</string>
+    <string>local.clipboardshelf</string>
     <key>CFBundleExecutable</key>
-    <string>Clothesline</string>
+    <string>ClipboardShelf</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1</string>
+    <string>0.2</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSDesktopFolderUsageDescription</key>
-    <string>Reads the screenshots and screen recordings on your Desktop to hang them on the clothesline.</string>
+    <string>Reads the screenshots and screen recordings on your Desktop to show them at the top of your screen.</string>
 </dict>
 </plist>
 PLIST
@@ -1077,18 +2842,21 @@ if [ ! -w "$DEST" ]; then
     DEST="$HOME/Applications"
     mkdir -p "$DEST"
 fi
+pkill -x ClipboardShelf 2>/dev/null || true
+# Earlier versions of this app had another name; remove that copy too
 pkill -x Clothesline 2>/dev/null || true
 rm -rf "$DEST/Clothesline.app"
+rm -rf "$DEST/Clipboard Shelf.app"
 cp -R "$APP" "$DEST/"
-open "$DEST/Clothesline.app"
-echo "Done. Installed $DEST/Clothesline.app and opened it."
-CLOTHESLINE_FILE_END
+open "$DEST/Clipboard Shelf.app"
+echo "Done. Installed $DEST/Clipboard Shelf.app and opened it."
+CLIPBOARD_SHELF_FILE_END
 
-cat > '.gitignore' <<'CLOTHESLINE_FILE_END'
+cat > '.gitignore' <<'CLIPBOARD_SHELF_FILE_END'
 .build/
 .swiftpm/
 .DS_Store
-CLOTHESLINE_FILE_END
+CLIPBOARD_SHELF_FILE_END
 
 chmod +x build-app.sh
 echo "Building (about 1 minute the first time)..."

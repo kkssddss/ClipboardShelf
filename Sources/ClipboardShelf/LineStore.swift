@@ -31,9 +31,9 @@ final class LineStore: ObservableObject {
     private var thumbs: [URL: NSImage] = [:]                         // thumbnails, cached once made
     private var lastClipboardChange = NSPasteboard.general.changeCount
 
-    // Clipboard-only screenshots are saved here (a Clothesline folder in Pictures)
+    // Clipboard-only screenshots are saved here (a "Clipboard Shelf" folder in Pictures)
     let clipboardFolder = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Pictures/Clothesline", isDirectory: true)
+        .appendingPathComponent("Pictures/Clipboard Shelf", isDirectory: true)
 
     func start() {
         Task {
@@ -77,9 +77,11 @@ final class LineStore: ObservableObject {
 
         // Only plain images count: that's what a screenshot on the clipboard looks like.
         // Things copied from web pages or Finder come with a URL, file or text, so they don't count.
+        // Pictures put back from the clipboard history aren't new screenshots either.
         let types = Set(pasteboard.types ?? [])
         let notScreenshot: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .html, .string, .rtf]
-        guard types.contains(.png) || types.contains(.tiff),
+        guard !ClipStore.isOwnRestore(pasteboard),
+              types.contains(.png) || types.contains(.tiff),
               notScreenshot.allSatisfy({ !types.contains($0) }),
               let data = pngData(from: pasteboard) else { return }
 
@@ -172,7 +174,7 @@ final class LineStore: ObservableObject {
 
     // MARK: Dragging files into other apps (WeChat, Word...)
 
-    weak var hostView: NSView?                 // the view the clothesline lives in, needed to start a drag
+    weak var hostView: NSView?                 // the view the line lives in, needed to start a drag
     private let dragSource = FileDragSource()
 
     // returns true if the drag started
