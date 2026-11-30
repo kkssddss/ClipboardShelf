@@ -37,7 +37,7 @@ import ServiceManagement
 @MainActor
 struct ClipboardShelfApp {
     static func main() {
-        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true])
+        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true, "commandShiftSwitchesInput": true])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -1403,6 +1403,7 @@ import Carbon.HIToolbox
 //
 // Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
 // Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
+// The same event tap also switches the input source when you press ⌘⇧ together and let go.
 
 /// One key plus modifier keys (fn, ⌃, ⌥, ⇧, ⌘).
 struct Shortcut: Codable, Equatable, Sendable {
@@ -1507,9 +1508,37 @@ final class HotKeyState: @unchecked Sendable {
     var tap: CFMachPort?
     var swallowedKeyCode: Int64?
     var onPress: (@MainActor () -> Void)?
+    var onInputSwitch: (@MainActor () -> Void)? = { InputSwitcher.switchToNext() }
+    var switchInput = false
+    private var chordArmed = false
+    private var chordStart: TimeInterval = 0
 
     func fire() {
         DispatchQueue.main.async { MainActor.assumeIsolated { self.onPress?() } }
+    }
+
+    /// ⌘⇧ pressed together and let go, with no other key or click in between, switches the input source.
+    func modifiersChanged(_ cgFlags: CGEventFlags) {
+        let flags = NSEvent.ModifierFlags(rawValue: UInt(cgFlags.rawValue)).intersection(Shortcut.modifierKeys)
+        let commandShift: NSEvent.ModifierFlags = [.command, .shift]
+        let now = ProcessInfo.processInfo.systemUptime
+        if flags == commandShift {
+            if !chordArmed {
+                chordArmed = true
+                chordStart = now
+            }
+        } else if chordArmed {
+            chordArmed = false
+            // Let go of ⌘ or ⇧ (not added another modifier), and not after holding them for long
+            if flags.isSubset(of: commandShift), now - chordStart < 1.5 {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.onInputSwitch?() } }
+            }
+        }
+    }
+
+    /// Another key or a click while ⌘⇧ is held means it's a shortcut like ⌘⇧4, not an input switch.
+    func cancelChord() {
+        chordArmed = false
     }
 }
 
@@ -1523,9 +1552,17 @@ private func keyTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ eve
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
         if let tap = state.tap { CGEvent.tapEnable(tap: tap, enable: true) }
         return pass
+    case .flagsChanged:
+        if state.switchInput { state.modifiersChanged(event.flags) }
+        return pass
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+        state.cancelChord()
+        return pass
     case .keyDown:
+        state.cancelChord()
         let code = event.getIntegerValueField(.keyboardEventKeycode)
-        guard state.shortcut.matches(keyCode: UInt16(truncatingIfNeeded: code), rawFlags: UInt(event.flags.rawValue))
+        guard state.shortcut.usesFn,
+              state.shortcut.matches(keyCode: UInt16(truncatingIfNeeded: code), rawFlags: UInt(event.flags.rawValue))
         else { return pass }
         state.swallowedKeyCode = code
         if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { state.fire() }
@@ -1553,6 +1590,14 @@ final class HotKeyCenter: ObservableObject {
     @Published private(set) var waitingForPermission = false
     @Published private(set) var isRecording = false
     @Published var message = ""
+    @Published var switchesInput = UserDefaults.standard.bool(forKey: "commandShiftSwitchesInput") {
+        didSet {
+            UserDefaults.standard.set(switchesInput, forKey: "commandShiftSwitchesInput")
+            stop()
+            state.switchInput = switchesInput
+            start()
+        }
+    }
 
     var onPress: @MainActor () -> Void {
         get { state.onPress ?? {} }
@@ -1569,6 +1614,7 @@ final class HotKeyCenter: ObservableObject {
 
     init(shortcut: Shortcut) {
         self.shortcut = shortcut
+        state.switchInput = switchesInput
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), hotKeyCallback, 1, &spec,
                             Unmanaged.passUnretained(state).toOpaque(), &handlerRef)
@@ -1585,13 +1631,15 @@ final class HotKeyCenter: ObservableObject {
 
     @discardableResult
     private func start() -> Bool {
-        guard shortcut.usesFn else {
+        let registered = shortcut.usesFn || registerHotKey()
+        // The key listener is needed for fn shortcuts and for switching input with ⌘⇧
+        guard shortcut.usesFn || state.switchInput else {
             waitingForPermission = false
-            return registerHotKey()
+            return registered
         }
         if startTap() {
             waitingForPermission = false
-            return true
+            return registered
         }
         // No Accessibility permission yet: ask once, then keep trying quietly until it's given
         waitingForPermission = true
@@ -1609,12 +1657,13 @@ final class HotKeyCenter: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         retryTimer = timer
-        return true
+        return registered
     }
 
     private func startTap() -> Bool {
         guard state.tap == nil else { return true }
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue) | CGEventMask(1 << CGEventType.keyUp.rawValue)
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
             callback: keyTapCallback, userInfo: Unmanaged.passUnretained(state).toOpaque()) else { return false }
@@ -1722,6 +1771,132 @@ enum Paster {
 }
 CLIPBOARD_SHELF_FILE_END
 
+cat > 'Sources/ClipboardShelf/InputSwitcher.swift' <<'CLIPBOARD_SHELF_FILE_END'
+import AppKit
+import Carbon
+
+// Switches to the next input source (for example U.S. ⇄ Pinyin) when you press ⌘⇧ together and let go.
+// macOS can't do this itself: its own shortcuts always need a letter or other key besides ⌘ and ⇧.
+//
+// Chinese, Japanese, Korean and Vietnamese input methods have a macOS bug: switching to them from
+// another app changes the menu bar icon, but typing stays in English. Like the Input menu, this asks
+// the app you're typing in to make the switch itself, and if that fails it briefly takes the keyboard
+// focus and gives it back, which also makes the switch stick.
+// Both ideas come from macism by laishulu (MIT License): https://github.com/laishulu/macism
+
+@MainActor
+enum InputSwitcher {
+    static func switchToNext() {
+        let sources = selectableSources()
+        guard sources.count > 1 else { return }
+        let current = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
+        let index = sources.firstIndex { id(of: $0) == id(of: current) } ?? -1
+        select(sources[(index + 1) % sources.count])
+    }
+
+    /// The input sources you've added in System Settings › Keyboard › Input Sources.
+    static func selectableSources() -> [TISInputSource] {
+        let filter = [kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
+                      kTISPropertyInputSourceIsSelectCapable as String: true] as CFDictionary
+        guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource] else { return [] }
+        return list.filter { property(of: $0, kTISPropertyInputSourceIsEnabled) as? Bool ?? false }
+    }
+
+    static func id(of source: TISInputSource) -> String {
+        property(of: source, kTISPropertyInputSourceID) as? String ?? ""
+    }
+
+    static func name(of source: TISInputSource) -> String {
+        property(of: source, kTISPropertyLocalizedName) as? String ?? id(of: source)
+    }
+
+    private static func property(of source: TISInputSource, _ key: CFString) -> AnyObject? {
+        guard let pointer = TISGetInputSourceProperty(source, key) else { return nil }
+        return Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
+    }
+
+    private static func isCJKV(_ source: TISInputSource) -> Bool {
+        guard let language = (property(of: source, kTISPropertyInputSourceLanguages) as? [String])?.first else { return false }
+        return ["ko", "ja", "vi"].contains(language) || language.hasPrefix("zh")
+    }
+
+    private static func select(_ source: TISInputSource) {
+        guard isCJKV(source) else {
+            TISSelectInputSource(source)
+            return
+        }
+        if FocusedAppSwitch.select(source) { return }
+        TISSelectInputSource(source)
+        flickFocus()
+    }
+
+    /// Takes the keyboard focus for a moment with a tiny window, then hands it back to the app you were in.
+    private static func flickFocus() {
+        let previous = NSWorkspace.shared.frontmostApplication
+        guard let screen = NSScreen.main else { return }
+        let frame = screen.visibleFrame
+        let window = NSWindow(contentRect: NSRect(x: frame.maxX - 11, y: frame.minY + 8, width: 3, height: 3),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = .screenSaver
+        window.alphaValue = 0.01
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {   // macOS 26 needs about 150 ms
+            MainActor.assumeIsolated {
+                window.orderOut(nil)
+                previous?.activate()
+            }
+        }
+    }
+}
+
+/// Asks the app that has the keyboard to select an input source, the way the Input menu does.
+/// Uses private macOS functions looked up at run time; returns false if anything is missing or fails.
+private enum FocusedAppSwitch {
+    typealias KeyFocusFn = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<DarwinBoolean>) -> Int32
+    typealias PSNToPIDFn = @convention(c) (UnsafePointer<ProcessSerialNumber>, UnsafeMutablePointer<pid_t>) -> OSStatus
+    typealias RemotePortFn = @convention(c) (CFAllocator?, CFString, pid_t) -> Unmanaged<CFMessagePort>?
+    typealias FlattenFn = @convention(c) (TISInputSource, UnsafeMutablePointer<Unmanaged<AnyObject>?>) -> DarwinBoolean
+
+    static func symbol<T>(_ name: String, _: T.Type) -> T? {
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: T.self) }
+    }
+
+    /// The app that receives key presses (not always the frontmost one).
+    static func keyFocusPID() -> pid_t? {
+        guard let keyFocus = symbol("CPSGetKeyFocusProcess", KeyFocusFn.self),
+              let toPID = symbol("GetProcessPID", PSNToPIDFn.self) else { return nil }
+        var psn = ProcessSerialNumber()
+        var ignored: DarwinBoolean = false
+        var pid: pid_t = -1
+        guard keyFocus(&psn, &ignored) == 0, toPID(&psn, &pid) == noErr, pid > 0 else { return nil }
+        return pid
+    }
+
+    static func select(_ source: TISInputSource) -> Bool {
+        guard let remotePort = symbol("CFMessagePortCreatePerProcessRemote", RemotePortFn.self),
+              let flatten = symbol("_CreateFlattenedInputSource", FlattenFn.self),
+              let pid = keyFocusPID(), pid != getpid() else { return false }
+        var flatRef: Unmanaged<AnyObject>?
+        guard flatten(source, &flatRef).boolValue, let flat = flatRef?.takeRetainedValue() else { return false }
+        let request = ["tsmInputSourceSelectedInpSrcKey": flat] as CFDictionary
+        guard let data = CFPropertyListCreateData(nil, request, .xmlFormat_v1_0, 0, nil)?.takeRetainedValue(),
+              let port = remotePort(nil, "com.apple.tsm.portname" as CFString, pid)?.takeRetainedValue() else { return false }
+        var reply: Unmanaged<CFData>?
+        let status = CFMessagePortSendRequest(port, 7, data, 0.3, 0.3, CFRunLoopMode.defaultMode.rawValue, &reply)
+        guard status == kCFMessagePortSuccess else { return false }
+        if let replyData = reply?.takeRetainedValue(),
+           let dict = CFPropertyListCreateWithData(nil, replyData, 0, nil, nil)?.takeRetainedValue() as? [String: Any],
+           let error = dict["tsmInputModeReplyToServerErrorKey"] as? Int, error != 0 {
+            return false
+        }
+        return true
+    }
+}
+CLIPBOARD_SHELF_FILE_END
+
 cat > 'Sources/ClipboardShelf/SettingsView.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import ServiceManagement
 import SwiftUI
@@ -1763,9 +1938,14 @@ struct SettingsView: View {
                 Text("Pinned items are always kept. Passwords copied from password managers are never saved.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Input sources") {
+                Toggle("Press ⌘⇧ together and let go to switch input source", isOn: $hotKeys.switchesInput)
+                Text("Switches to the next input source, for example U.S. ⇄ Pinyin. Holding ⌘⇧ with another key, like ⌘⇧4, doesn't switch.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !trusted {
                 Section("Permission needed") {
-                    Text("The fn shortcut and pasting for you need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
+                    Text("The fn shortcut, ⌘⇧ input switching and pasting for you need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
                         .font(.callout)
                     Button("Open Accessibility Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {

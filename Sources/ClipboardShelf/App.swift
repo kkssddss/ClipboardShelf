@@ -6,7 +6,7 @@ import ServiceManagement
 @MainActor
 struct ClipboardShelfApp {
     static func main() {
-        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true])
+        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true, "commandShiftSwitchesInput": true])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

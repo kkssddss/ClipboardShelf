@@ -7,6 +7,7 @@ files = [
     ("Sources/ClipboardShelf/ClipStore.swift", "swift"),
     ("Sources/ClipboardShelf/ClipboardPopup.swift", "swift"),
     ("Sources/ClipboardShelf/HotKey.swift", "swift"),
+    ("Sources/ClipboardShelf/InputSwitcher.swift", "swift"),
     ("Sources/ClipboardShelf/SettingsView.swift", "swift"),
     ("Sources/ClipboardShelf/LineStore.swift", "swift"),
     ("Sources/ClipboardShelf/LineView.swift", "swift"),
@@ -68,6 +69,12 @@ This file has **all the source code and every step** you need to make Clipboard 
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.
 
+**Switching input sources with ⌘⇧**
+
+- Press **⌘ and ⇧ together and let go** to switch to the next input source, for example U.S. ⇄ Pinyin, like Ctrl + Shift on Windows. Holding them with another key (⌘⇧4) or a click doesn't switch.
+- macOS can't do this on its own, because its shortcuts always need another key. Chinese, Japanese and Korean input methods switch properly too (a known macOS bug is worked around).
+- You can turn it off in Settings. If the 🌐 / fn key also switches input sources, set System Settings › Keyboard › "Press 🌐 key to" to **Do Nothing**.
+
 **Screenshots at the top of the screen**
 
 - A naturally sagging line across the top of the screen holds your **20 latest screenshots and screen recordings**, newest on the left.
@@ -110,7 +117,7 @@ mkdir -p ~/code/ClipboardShelf/Sources/ClipboardShelf && cd ~/code/ClipboardShel
 
 **2. Create each file named in "Source code" below, and paste its contents in exactly as shown**
 
-There are 12 files. Each path is relative to `~/code/ClipboardShelf`:
+There are 13 files. Each path is relative to `~/code/ClipboardShelf`:
 
 """
 for path, _ in files:
@@ -127,7 +134,7 @@ The first build takes about 1 minute.
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. The fn V shortcut and pasting for you only work after this. (If you pick a shortcut with ⌃, ⌥ or ⌘ instead of fn, the shortcut works without it, but the popup can then only copy, not paste.)
+- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. The fn V shortcut, ⌘⇧ input switching and pasting for you only work after this. (If you pick a shortcut with ⌃, ⌥ or ⌘ instead of fn, the shortcut works without it, but the popup can then only copy, not paste.)
 - If a window asks whether the app can access your Desktop folder, click **Allow**. Otherwise it can't find your screenshots.
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
 - **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again. Each new build counts as a new app for macOS, so turn Clipboard Shelf off and on again under Accessibility.

@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 //
 // Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
 // Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
+// The same event tap also switches the input source when you press ⌘⇧ together and let go.
 
 /// One key plus modifier keys (fn, ⌃, ⌥, ⇧, ⌘).
 struct Shortcut: Codable, Equatable, Sendable {
@@ -109,9 +110,37 @@ final class HotKeyState: @unchecked Sendable {
     var tap: CFMachPort?
     var swallowedKeyCode: Int64?
     var onPress: (@MainActor () -> Void)?
+    var onInputSwitch: (@MainActor () -> Void)? = { InputSwitcher.switchToNext() }
+    var switchInput = false
+    private var chordArmed = false
+    private var chordStart: TimeInterval = 0
 
     func fire() {
         DispatchQueue.main.async { MainActor.assumeIsolated { self.onPress?() } }
+    }
+
+    /// ⌘⇧ pressed together and let go, with no other key or click in between, switches the input source.
+    func modifiersChanged(_ cgFlags: CGEventFlags) {
+        let flags = NSEvent.ModifierFlags(rawValue: UInt(cgFlags.rawValue)).intersection(Shortcut.modifierKeys)
+        let commandShift: NSEvent.ModifierFlags = [.command, .shift]
+        let now = ProcessInfo.processInfo.systemUptime
+        if flags == commandShift {
+            if !chordArmed {
+                chordArmed = true
+                chordStart = now
+            }
+        } else if chordArmed {
+            chordArmed = false
+            // Let go of ⌘ or ⇧ (not added another modifier), and not after holding them for long
+            if flags.isSubset(of: commandShift), now - chordStart < 1.5 {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.onInputSwitch?() } }
+            }
+        }
+    }
+
+    /// Another key or a click while ⌘⇧ is held means it's a shortcut like ⌘⇧4, not an input switch.
+    func cancelChord() {
+        chordArmed = false
     }
 }
 
@@ -125,9 +154,17 @@ private func keyTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ eve
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
         if let tap = state.tap { CGEvent.tapEnable(tap: tap, enable: true) }
         return pass
+    case .flagsChanged:
+        if state.switchInput { state.modifiersChanged(event.flags) }
+        return pass
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+        state.cancelChord()
+        return pass
     case .keyDown:
+        state.cancelChord()
         let code = event.getIntegerValueField(.keyboardEventKeycode)
-        guard state.shortcut.matches(keyCode: UInt16(truncatingIfNeeded: code), rawFlags: UInt(event.flags.rawValue))
+        guard state.shortcut.usesFn,
+              state.shortcut.matches(keyCode: UInt16(truncatingIfNeeded: code), rawFlags: UInt(event.flags.rawValue))
         else { return pass }
         state.swallowedKeyCode = code
         if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { state.fire() }
@@ -155,6 +192,14 @@ final class HotKeyCenter: ObservableObject {
     @Published private(set) var waitingForPermission = false
     @Published private(set) var isRecording = false
     @Published var message = ""
+    @Published var switchesInput = UserDefaults.standard.bool(forKey: "commandShiftSwitchesInput") {
+        didSet {
+            UserDefaults.standard.set(switchesInput, forKey: "commandShiftSwitchesInput")
+            stop()
+            state.switchInput = switchesInput
+            start()
+        }
+    }
 
     var onPress: @MainActor () -> Void {
         get { state.onPress ?? {} }
@@ -171,6 +216,7 @@ final class HotKeyCenter: ObservableObject {
 
     init(shortcut: Shortcut) {
         self.shortcut = shortcut
+        state.switchInput = switchesInput
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), hotKeyCallback, 1, &spec,
                             Unmanaged.passUnretained(state).toOpaque(), &handlerRef)
@@ -187,13 +233,15 @@ final class HotKeyCenter: ObservableObject {
 
     @discardableResult
     private func start() -> Bool {
-        guard shortcut.usesFn else {
+        let registered = shortcut.usesFn || registerHotKey()
+        // The key listener is needed for fn shortcuts and for switching input with ⌘⇧
+        guard shortcut.usesFn || state.switchInput else {
             waitingForPermission = false
-            return registerHotKey()
+            return registered
         }
         if startTap() {
             waitingForPermission = false
-            return true
+            return registered
         }
         // No Accessibility permission yet: ask once, then keep trying quietly until it's given
         waitingForPermission = true
@@ -211,12 +259,13 @@ final class HotKeyCenter: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         retryTimer = timer
-        return true
+        return registered
     }
 
     private func startTap() -> Bool {
         guard state.tap == nil else { return true }
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue) | CGEventMask(1 << CGEventType.keyUp.rawValue)
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
             callback: keyTapCallback, userInfo: Unmanaged.passUnretained(state).toOpaque()) else { return false }

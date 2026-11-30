@@ -38,9 +38,14 @@ struct SettingsView: View {
                 Text("Pinned items are always kept. Passwords copied from password managers are never saved.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Input sources") {
+                Toggle("Press ⌘⇧ together and let go to switch input source", isOn: $hotKeys.switchesInput)
+                Text("Switches to the next input source, for example U.S. ⇄ Pinyin. Holding ⌘⇧ with another key, like ⌘⇧4, doesn't switch.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !trusted {
                 Section("Permission needed") {
-                    Text("The fn shortcut and pasting for you need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
+                    Text("The fn shortcut, ⌘⇧ input switching and pasting for you need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
                         .font(.callout)
                     Button("Open Accessibility Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
