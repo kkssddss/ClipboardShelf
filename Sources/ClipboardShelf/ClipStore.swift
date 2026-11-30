@@ -63,6 +63,19 @@ struct ClipEntry: Identifiable, Codable, Equatable, Sendable {
     var pinned: Bool
     var types: [[String]]      // the saved formats, for each clipboard item
     var byteSize: Int
+    var customName: String? = nil   // a name you gave it (items that aren't a file on your Mac)
+}
+
+enum RenameError: LocalizedError {
+    case badCharacters, alreadyExists(String), couldNotRename(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .badCharacters: "A name can't contain / or :"
+        case .alreadyExists(let name): "There's already a file named \(name)"
+        case .couldNotRename(let reason): "Couldn't rename the file: \(reason)"
+        }
+    }
 }
 
 /// The content shown for an item, loaded from disk when needed.
@@ -236,6 +249,73 @@ final class ClipStore: ObservableObject {
         entry.date = Date()
         entries.insert(entry, at: 0)
         saveIndex()
+    }
+
+    // MARK: Rename
+
+    /// The file on your Mac this item is, if it's exactly one file that still exists.
+    func localFile(for entry: ClipEntry) -> URL? {
+        guard entry.kind == .file else { return nil }
+        let urls = fileURLs(for: entry)
+        guard urls.count == 1, FileManager.default.fileExists(atPath: urls[0].path) else { return nil }
+        return urls[0]
+    }
+
+    /// Renames an item. If it's a file on your Mac, the file itself is renamed too (keeping its extension),
+    /// and the saved copy is updated so pasting it still finds the file. Otherwise the name is kept in the history.
+    /// An empty name removes a name you gave it.
+    func rename(_ entry: ClipEntry, to newName: String) throws {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.contains("/"), !name.contains(":") else { throw RenameError.badCharacters }
+
+        guard let old = localFile(for: entry) else {
+            entries[index].customName = name.isEmpty ? nil : name
+            saveIndex()
+            return
+        }
+        guard !name.isEmpty else { return }
+        let fileName = old.pathExtension.isEmpty ? name : name + "." + old.pathExtension
+        let new = old.deletingLastPathComponent().appendingPathComponent(fileName)
+        guard new.path != old.path else { return }
+        // A change of capital letters only is the same file on most Macs, so that's allowed
+        let onlyCaseChanges = new.path.lowercased() == old.path.lowercased()
+        guard onlyCaseChanges || !FileManager.default.fileExists(atPath: new.path) else {
+            throw RenameError.alreadyExists(fileName)
+        }
+        guard Darwin.rename(old.path, new.path) == 0 else {
+            throw RenameError.couldNotRename(String(cString: strerror(errno)))
+        }
+
+        // Point the saved copy at the new name
+        var items = formats(for: entry)
+        for i in items.indices {
+            for j in items[i].indices {
+                let format = items[i][j]
+                var data: Data?
+                switch format.type {
+                case PasteType.fileURL:
+                    data = Data(new.absoluteString.utf8)
+                case PasteType.plainText where String(data: format.data, encoding: .utf8) == old.lastPathComponent:
+                    data = Data(fileName.utf8)
+                case "NSFilenamesPboardType":
+                    data = try? PropertyListSerialization.data(fromPropertyList: [new.path], format: .xml, options: 0)
+                default:
+                    break
+                }
+                if let data {
+                    items[i][j] = (type: format.type, data: data)
+                    try? data.write(to: directory(for: entry).appendingPathComponent("\(i)-\(j).bin"))
+                }
+            }
+        }
+        fileCache[entry.id] = [new]
+        entries[index].title = fileName
+        entries[index].customName = nil
+        entries[index].hash = Self.hash(items)
+        entries[index].byteSize = Self.total(items)
+        saveIndex()
+        Log.write("renamed a file in the history to \(fileName)")
     }
 
     // MARK: Pin, delete, clear

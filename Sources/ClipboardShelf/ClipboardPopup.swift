@@ -16,6 +16,8 @@ final class PopupModel: ObservableObject {
     @Published var selectedID: UUID?
     @Published var openCount = 0
     @Published var canPaste = AXIsProcessTrusted()      // macOS lets this app press ⌘V for you
+    @Published var renamingID: UUID?                     // the card whose name is being edited
+    @Published var renameMessage: String?                // why the last rename didn't work
 
     func selection(in entries: [ClipEntry]) -> ClipEntry? {
         entries.first { $0.id == selectedID } ?? entries.first
@@ -90,8 +92,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, event.window === self.panel else { return event }
-                self.handleKey(event)
-                return nil
+                return self.handleKey(event) ? nil : event
             }
         }
         // Notice when Accessibility gets turned on while it's open, so the notice goes away by itself
@@ -113,6 +114,8 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     }
 
     func hide() {
+        model.renamingID = nil
+        model.renameMessage = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         hotKeys.redirectScrolling(to: nil, handler: nil)
@@ -258,7 +261,10 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         onOpenSettings()
     }
 
-    private func handleKey(_ event: NSEvent) {
+    /// Returns false for keys that should go on to the window (typing a new name).
+    private func handleKey(_ event: NSEvent) -> Bool {
+        // While a name is being edited, every key goes to the name field (↩ saves, esc cancels)
+        guard model.renamingID == nil else { return false }
         let entries = store.entries
         let command = event.modifierFlags.contains(.command)
         switch Int(event.keyCode) {
@@ -273,20 +279,27 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         case kVK_Escape:
             hide()
         case kVK_Delete, kVK_ForwardDelete:
-            guard let entry = model.selection(in: entries) else { return }
+            guard let entry = model.selection(in: entries) else { return true }
             model.selectedID = entry.id
             model.move(by: 1, in: entries)              // select the next one
             if model.selectedID == entry.id { model.move(by: -1, in: entries) }
             store.delete(entry)
         default:
-            guard command else { return }
+            guard command else { return true }
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "p": if let entry = model.selection(in: entries) { store.togglePin(entry) }
+            case "r":
+                if let entry = model.selection(in: entries) {
+                    model.selectedID = entry.id
+                    model.renameMessage = nil
+                    model.renamingID = entry.id
+                }
             case ",": openSettings()
             case "w": hide()
             default: break
             }
         }
+        return true
     }
 }
 
@@ -399,7 +412,27 @@ struct ClipboardBoard: View {
                 LazyVStack(spacing: 18) {
                     ForEach(entries) { entry in
                         ClipTile(store: store, entry: entry, selected: entry.id == selected,
-                                 pasteAutomatically: pasteAutomatically, onChoose: onChoose)
+                                 pasteAutomatically: pasteAutomatically, onChoose: onChoose,
+                                 renaming: model.renamingID == entry.id,
+                                 renameMessage: model.renamingID == entry.id ? model.renameMessage : nil,
+                                 onStartRename: {
+                                     model.selectedID = entry.id
+                                     model.renameMessage = nil
+                                     model.renamingID = entry.id
+                                 },
+                                 onFinishRename: { name in
+                                     guard let name else {
+                                         model.renamingID = nil
+                                         return
+                                     }
+                                     do {
+                                         try store.rename(entry, to: name)
+                                         model.renamingID = nil
+                                         model.renameMessage = nil
+                                     } catch {
+                                         model.renameMessage = error.localizedDescription
+                                     }
+                                 })
                             .id(entry.id)
                     }
                 }
@@ -480,7 +513,13 @@ struct ClipTile: View {
     let selected: Bool
     let pasteAutomatically: Bool
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
+    var renaming = false
+    var renameMessage: String?
+    var onStartRename: @MainActor () -> Void = {}
+    var onFinishRename: @MainActor (String?) -> Void = { _ in }
     @State private var hovered = false
+    @State private var draftName = ""
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -496,6 +535,11 @@ struct ClipTile: View {
                     Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Neu.accent)
                 }
             }
+            if renaming {
+                nameField
+            } else if let name = entry.customName {
+                Text(name).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(Neu.ink).lineLimit(2)
+            }
             content
             meta
         }
@@ -509,7 +553,7 @@ struct ClipTile: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onHover { hovered = $0 }
-        .onTapGesture { onChoose(entry, false) }
+        .onTapGesture { if !renaming { onChoose(entry, false) } }
         .contextMenu { menuItems }
         .animation(.easeOut(duration: 0.15), value: hovered)
         .animation(.easeOut(duration: 0.15), value: selected)
@@ -581,6 +625,37 @@ struct ClipTile: View {
         }
     }
 
+    /// Editing the name right on the card. Files on your Mac are renamed too; their extension stays.
+    private var nameField: some View {
+        let file = store.localFile(for: entry)
+        let hint = file == nil ? "↩ to save, esc to cancel" : "Renames the file on your Mac too. ↩ to save, esc to cancel"
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 2) {
+                TextField(file == nil ? "Name" : "File name", text: $draftName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Neu.ink)
+                    .focused($nameFocused)
+                    .onSubmit { onFinishRename(draftName) }
+                    .onExitCommand { onFinishRename(nil) }
+                if let file, !file.pathExtension.isEmpty {
+                    Text("." + file.pathExtension).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.soft)
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).neuPressed(depth: 0.6))
+            Text(renameMessage ?? hint)
+                .font(.system(size: 10.5, weight: renameMessage == nil ? .regular : .semibold))
+                .foregroundStyle(renameMessage == nil ? Neu.soft : Color(hex: 0xC2410C))
+        }
+        .padding(.trailing, 64)
+        .onAppear {
+            draftName = file.map { $0.deletingPathExtension().lastPathComponent } ?? entry.customName ?? ""
+            DispatchQueue.main.async { nameFocused = true }
+        }
+    }
+
     private var meta: some View {
         HStack(spacing: 5) {
             if let icon = store.appIcon(entry.appBundleID) {
@@ -615,6 +690,7 @@ struct ClipTile: View {
         Button(pasteAutomatically ? "Paste" : "Copy") { onChoose(entry, false) }
         Button(pasteAutomatically ? "Copy Only" : "Paste") { onChoose(entry, true) }
         Button(entry.pinned ? "Unpin" : "Pin") { store.togglePin(entry) }
+        Button("Rename…") { onStartRename() }
         if entry.kind == .file {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(store.fileURLs(for: entry)) }
         }

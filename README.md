@@ -10,6 +10,7 @@ Press **⌃V** and it opens next to your text cursor. Click an item and it's pas
 - **Clipboard history.** The last 50 things you copied (25 to 500 in Settings), newest at the top.
 - **Every format.** Plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and any other data an app puts on the clipboard. Picking an item puts back every format, exactly as it was copied.
 - **One click pastes.** Click an item, or choose it with ↑ ↓ and press ↩, and it's pasted into the text field you were in. ⌘↩ only copies it.
+- **Rename.** ⌘R, or Rename… in the … menu. Screenshots and recordings that are files on your Mac are renamed on disk too (the extension stays), and pasting them afterwards gives the renamed file. Things that only exist on the clipboard keep the name in the history.
 - **Pin, delete, clear.** ⌘P pins an item so it's kept forever, ⌫ deletes it, and Clear all removes everything that isn't pinned.
 - **Opens where you're working.** It opens next to the text cursor, on whichever screen you're using, Mac screen or external monitor. Settings can make it open at the mouse or in the middle of the screen instead.
 - **Scrolls where you scroll.** While it's open, scrolling anywhere scrolls the clipboard, not the window behind it.
