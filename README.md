@@ -1,0 +1,50 @@
+# Clipboard Shelf
+
+A small Mac menu-bar app that keeps everything you copy, like the clipboard history on Windows (Win + V).
+Press **⌃V** and it opens next to your text cursor. Click an item and it's pasted into the app you're typing in.
+
+<p align="center"><img src="docs/images/popup.png" width="420" alt="The Clipboard Shelf popup: a soft gray card listing copied text, a picture and a link"></p>
+
+## Features
+
+- **Clipboard history.** The last 50 things you copied (25 to 500 in Settings), newest at the top.
+- **Every format.** Plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and any other data an app puts on the clipboard. Picking an item puts back every format, exactly as it was copied.
+- **One click pastes.** Click an item, or choose it with ↑ ↓ and press ↩, and it's pasted into the text field you were in. ⌘↩ only copies it.
+- **Pin, delete, clear.** ⌘P pins an item so it's kept forever, ⌫ deletes it, and Clear all removes everything that isn't pinned.
+- **Opens where you're working.** It opens next to the text cursor, on whichever screen you're using, Mac screen or external monitor. Settings can make it open at the mouse or in the middle of the screen instead.
+- **Scrolls where you scroll.** While it's open, scrolling anywhere scrolls the clipboard, not the window behind it.
+- **⌘⇧ switches input sources.** Press ⌘ and ⇧ together and let go to switch input source, for example U.S. ⇄ Pinyin, like Ctrl + Shift on Windows. Chinese, Japanese and Korean input methods switch properly too.
+- **Soft, neumorphic look.** One light gray surface, raised cards, and the selected card pressed in.
+- **Private.** Everything stays on your Mac. Passwords copied from password managers are never saved.
+
+## Install
+
+You need **macOS 14 or later** and the **Xcode Command Line Tools** (`xcode-select --install`). You don't need Xcode itself.
+
+1. Download [`install.sh`](install.sh) and run it in Terminal:
+
+   ```bash
+   bash ~/Downloads/install.sh
+   ```
+
+   It writes the source code to `~/code/ClipboardShelf`, then builds, installs and opens **Clipboard Shelf**.
+
+2. Press ⌃V, then press **Allow** in the yellow notice and turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility. Pasting for you and ⌘⇧ need this permission.
+
+3. Optional: run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh`. Builds are then signed with a certificate that only lives on your Mac, so macOS keeps the Accessibility permission when you rebuild.
+
+No internet? [BUILD-GUIDE.md](BUILD-GUIDE.md) has every source file and step in one document.
+
+## Build from source
+
+```bash
+git clone https://github.com/kkssddss/ClipboardShelf.git
+cd ClipboardShelf
+./build-app.sh
+```
+
+`build-app.sh` builds a release version, installs it in Applications and opens it.
+
+## Credits
+
+Switching to Chinese, Japanese, Korean and Vietnamese input methods works around a macOS bug in the same way as [macism](https://github.com/laishulu/macism) by laishulu (MIT License).
