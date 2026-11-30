@@ -274,8 +274,13 @@ final class ClipStore: ObservableObject {
             saveIndex()
             return
         }
-        guard !name.isEmpty else { return }
-        let fileName = old.pathExtension.isEmpty ? name : name + "." + old.pathExtension
+        // Renaming never changes what kind of file it is: the extension stays, even if it was typed in too
+        var base = name
+        if !old.pathExtension.isEmpty, base.lowercased().hasSuffix("." + old.pathExtension.lowercased()) {
+            base = String(base.dropLast(old.pathExtension.count + 1))
+        }
+        guard !base.isEmpty else { return }
+        let fileName = old.pathExtension.isEmpty ? base : base + "." + old.pathExtension
         let new = old.deletingLastPathComponent().appendingPathComponent(fileName)
         guard new.path != old.path else { return }
         // A change of capital letters only is the same file on most Macs, so that's allowed

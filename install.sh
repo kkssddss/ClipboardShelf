@@ -464,8 +464,13 @@ final class ClipStore: ObservableObject {
             saveIndex()
             return
         }
-        guard !name.isEmpty else { return }
-        let fileName = old.pathExtension.isEmpty ? name : name + "." + old.pathExtension
+        // Renaming never changes what kind of file it is: the extension stays, even if it was typed in too
+        var base = name
+        if !old.pathExtension.isEmpty, base.lowercased().hasSuffix("." + old.pathExtension.lowercased()) {
+            base = String(base.dropLast(old.pathExtension.count + 1))
+        }
+        guard !base.isEmpty else { return }
+        let fileName = old.pathExtension.isEmpty ? base : base + "." + old.pathExtension
         let new = old.deletingLastPathComponent().appendingPathComponent(fileName)
         guard new.path != old.path else { return }
         // A change of capital letters only is the same file on most Macs, so that's allowed
@@ -1030,7 +1035,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     // Always on the screen you're working on (Mac screen or external monitor), and always fully on it:
     // clear of the menu bar, the Dock and the notch, whatever the screen's size.
 
-    enum Placement: String, CaseIterable {
+    enum Placement: String, CaseIterable, Sendable {
         case textCursor, mouse, center
         var label: String {
             switch self {
@@ -1044,59 +1049,17 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         }
     }
 
+    private var layout: PopupLayout {
+        PopupLayout(screens: NSScreen.screens.map { PopupLayout.Screen(frame: $0.frame, visible: $0.visibleFrame) },
+                    size: Self.size, margin: Self.margin)
+    }
+
     private func origin() -> NSPoint {
-        let mouse = NSEvent.mouseLocation
-        let window = FocusedWindow.frame()           // the window you're typing in, if it can be found
-        switch Placement.current {
-        case .mouse:
-            return place(near: NSRect(origin: mouse, size: .zero))
-        case .center:
-            return centered(in: screen(for: window.map { NSPoint(x: $0.midX, y: $0.midY) } ?? mouse).visibleFrame)
-        case .textCursor:
-            if let caret = Caret.rect() { return place(near: caret) }
-            // Some apps (Chrome, Electron apps) don't say where their text cursor is. Then use the mouse,
-            // unless it's on another screen than the window you're typing in: then the middle of that window.
-            if let window, screen(for: NSPoint(x: window.midX, y: window.midY)) != screen(for: mouse) {
-                return centered(in: window)
-            }
-            return place(near: NSRect(origin: mouse, size: .zero))
-        }
-    }
-
-    /// Just below `anchor`, a little to its left; above it when there's no room below.
-    private func place(near anchor: NSRect) -> NSPoint {
-        let area = screen(for: anchor.origin).visibleFrame
-        let x = anchor.minX - Self.margin - 24
-        var y = anchor.minY - Self.size.height + Self.margin - 6
-        if y < area.minY - Self.margin { y = anchor.maxY - Self.margin + 6 }
-        return clamped(NSPoint(x: x, y: y), to: area)
-    }
-
-    private func centered(in rect: NSRect) -> NSPoint {
-        let point = NSPoint(x: rect.midX - Self.size.width / 2, y: rect.midY - Self.size.height / 2)
-        return clamped(point, to: screen(for: NSPoint(x: rect.midX, y: rect.midY)).visibleFrame)
+        layout.origin(mode: Placement.current, caret: Caret.rect(), mouse: NSEvent.mouseLocation, window: FocusedWindow.frame())
     }
 
     private func origin(below anchor: NSRect) -> NSPoint {
-        let area = screen(for: anchor.origin).visibleFrame
-        return clamped(NSPoint(x: anchor.midX - Self.size.width / 2, y: area.maxY - Self.size.height + Self.margin - 6), to: area)
-    }
-
-    /// Moves the popup so the card (not its transparent shadow margin) is fully inside `area`.
-    private func clamped(_ point: NSPoint, to area: NSRect) -> NSPoint {
-        NSPoint(x: min(max(point.x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin),
-                y: min(max(point.y, area.minY - Self.margin), area.maxY - Self.size.height + Self.margin))
-    }
-
-    /// The screen a point is on, or the nearest one (a point can sit in a gap between screens).
-    private func screen(for point: NSPoint) -> NSScreen {
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) { return screen }
-        func distance(_ screen: NSScreen) -> CGFloat {
-            let f = screen.frame
-            let dx = max(f.minX - point.x, 0, point.x - f.maxX), dy = max(f.minY - point.y, 0, point.y - f.maxY)
-            return dx * dx + dy * dy
-        }
-        return NSScreen.screens.min { distance($0) < distance($1) } ?? NSScreen.main ?? NSScreen.screens[0]
+        layout.origin(below: anchor)
     }
 
     // MARK: Scrolling
@@ -1199,6 +1162,80 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
     }
 }
 
+/// Works out where the popup goes from plain rectangles (in AppKit screen coordinates), so it can be
+/// checked with made-up screen layouts: a monitor to the left, right or above, of any size.
+struct PopupLayout {
+    struct Screen {
+        let frame: NSRect      // the whole screen
+        let visible: NSRect    // without the menu bar and the Dock
+    }
+
+    let screens: [Screen]
+    let size: NSSize           // the popup window, including its transparent shadow margin
+    let margin: CGFloat
+
+    func origin(mode: ClipboardPopup.Placement, caret: NSRect?, mouse: NSPoint, window: NSRect?) -> NSPoint {
+        switch mode {
+        case .mouse:
+            return place(near: NSRect(origin: mouse, size: .zero))
+        case .center:
+            return centered(in: screen(for: window.map(center) ?? mouse).visible)
+        case .textCursor:
+            if let caret { return place(near: caret) }
+            // Some apps (Chrome, Electron apps) don't say where their text cursor is. Then use the mouse,
+            // unless it's on another screen than the window you're typing in: then the middle of that window.
+            if let window, screen(for: center(window)).frame != screen(for: mouse).frame {
+                return centered(in: window)
+            }
+            return place(near: NSRect(origin: mouse, size: .zero))
+        }
+    }
+
+    /// Under the menu bar icon, on the screen whose menu bar was clicked.
+    func origin(below anchor: NSRect) -> NSPoint {
+        let area = screen(for: center(anchor)).visible
+        return clamped(NSPoint(x: anchor.midX - size.width / 2, y: area.maxY - size.height + margin - 6), to: area)
+    }
+
+    /// Just below `anchor`, a little to its left; above it when there's no room below.
+    func place(near anchor: NSRect) -> NSPoint {
+        let area = screen(for: anchor.origin).visible
+        let x = anchor.minX - margin - 24
+        var y = anchor.minY - size.height + margin - 6
+        if y < area.minY - margin { y = anchor.maxY - margin + 6 }
+        return clamped(NSPoint(x: x, y: y), to: area)
+    }
+
+    func centered(in rect: NSRect) -> NSPoint {
+        let point = NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+        return clamped(point, to: screen(for: center(rect)).visible)
+    }
+
+    /// Moves the popup so the card (not its transparent shadow margin) is fully inside `area`.
+    func clamped(_ point: NSPoint, to area: NSRect) -> NSPoint {
+        NSPoint(x: min(max(point.x, area.minX - margin), area.maxX - size.width + margin),
+                y: min(max(point.y, area.minY - margin), area.maxY - size.height + margin))
+    }
+
+    /// The screen a point is on, or the nearest one (a point can sit in a gap between screens).
+    func screen(for point: NSPoint) -> Screen {
+        if let screen = screens.first(where: { $0.frame.contains(point) }) { return screen }
+        func distance(_ screen: Screen) -> CGFloat {
+            let f = screen.frame
+            let dx = max(f.minX - point.x, 0, point.x - f.maxX), dy = max(f.minY - point.y, 0, point.y - f.maxY)
+            return dx * dx + dy * dy
+        }
+        return screens.min { distance($0) < distance($1) } ?? Screen(frame: .zero, visible: .zero)
+    }
+
+    /// The card's rectangle for a window origin (the window minus its shadow margin).
+    func card(at origin: NSPoint) -> NSRect {
+        NSRect(origin: origin, size: size).insetBy(dx: margin, dy: margin)
+    }
+
+    private func center(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
+}
+
 /// The frontmost window of the app you're using, in screen coordinates. Works without any permission:
 /// the window list says where windows are (it's their titles and contents that need permission).
 enum FocusedWindow {
@@ -1236,10 +1273,14 @@ enum Caret {
               let bounds, CFGetTypeID(bounds) == AXValueGetTypeID() else { return nil }
         var rect = CGRect.zero
         guard AXValueGetValue(bounds as! AXValue, .cgRect, &rect), rect.height > 0, rect.origin != .zero else { return nil }
-        // Accessibility measures from the top of the main screen; windows are placed from the bottom
-        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
-        let flipped = NSRect(x: rect.minX, y: mainHeight - rect.maxY, width: max(rect.width, 1), height: rect.height)
+        let flipped = toAppKit(rect, mainHeight: NSScreen.screens.first?.frame.height ?? 0)
         return NSScreen.screens.contains { $0.frame.intersects(flipped) } ? flipped : nil
+    }
+
+    /// Accessibility measures from the top of the main screen; windows are placed from its bottom.
+    /// The same formula works for every screen, including ones above or left of the main one.
+    static func toAppKit(_ rect: CGRect, mainHeight: CGFloat) -> NSRect {
+        NSRect(x: rect.minX, y: mainHeight - rect.maxY, width: max(rect.width, 1), height: rect.height)
     }
 }
 
