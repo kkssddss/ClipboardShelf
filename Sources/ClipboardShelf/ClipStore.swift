@@ -92,6 +92,7 @@ final class ClipStore: ObservableObject {
     private var thumbnails: [UUID: NSImage] = [:]
     private var fileCache: [UUID: [URL]] = [:]
     private var colorCache: [UUID: NSColor] = [:]
+    private var fileIcons: [UUID: NSImage] = [:]
     private var appIcons: [String: NSImage] = [:]
 
     init(folder: URL = ClipStore.defaultFolder) {
@@ -324,6 +325,14 @@ final class ClipStore: ObservableObject {
         return urls
     }
 
+    func fileIcon(for entry: ClipEntry) -> NSImage {
+        if let cached = fileIcons[entry.id] { return cached }
+        let icon = fileURLs(for: entry).first.map { NSWorkspace.shared.icon(forFile: $0.path) }
+            ?? NSWorkspace.shared.icon(for: .data)
+        fileIcons[entry.id] = icon
+        return icon
+    }
+
     func color(for entry: ClipEntry) -> NSColor? {
         if let cached = colorCache[entry.id] { return cached }
         guard let data = Self.first(PasteType.color, in: formats(for: entry)), let color = Self.decodeColor(data) else { return nil }
@@ -358,6 +367,7 @@ final class ClipStore: ObservableObject {
         thumbnails[entry.id] = nil
         fileCache[entry.id] = nil
         colorCache[entry.id] = nil
+        fileIcons[entry.id] = nil
     }
 
     private func load() {

@@ -8,7 +8,8 @@ This file has **all the source code and every step** you need to make Clipboard 
 
 - Press **⌃V** (Control + V) and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
 - It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
-- It's made of liquid glass, in the same style as GlassDock's Control Center: a stack of frosted glass tiles with a bright rim, white text, round glass buttons and pill buttons. On macOS 26 it uses Apple's own Liquid Glass; older macOS versions get frosted glass.
+- It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
+- While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.
@@ -19,17 +20,9 @@ This file has **all the source code and every step** you need to make Clipboard 
 - macOS can't do this on its own, because its shortcuts always need another key. Chinese, Japanese and Korean input methods switch properly too (a known macOS bug is worked around).
 - You can turn it off in Settings. If the 🌐 / fn key also switches input sources, set System Settings › Keyboard › "Press 🌐 key to" to **Do Nothing**.
 
-**Screenshots at the top of the screen**
-
-- A naturally sagging line across the top of the screen holds your **20 latest screenshots and screen recordings**, newest on the left.
-- **Screenshots saved as files** are read from your screenshot folder (the Desktop by default).
-- **Screenshots copied only to the clipboard and never saved** (for example with ⌃⇧⌘4, or from WeChat's screenshot tool) are saved automatically to a "Clipboard Shelf" folder in Pictures and hung on the line too.
-- **Click** a picture to open it. **Pull it up and let go** to delete it: the file moves to the Trash, and the picture flips twice and blows away in the wind. **Drag it down** to drop the file into WeChat, Word, or any other app. Right-click for Open, Show in Finder, and Move to Trash.
-- Two sheep, a pig, a cow, and a rooster walk back and forth on the line and stop to graze now and then. You can't click them.
-
 **Menu bar**
 
-- A 🧺 sits in the menu bar. **Click** it to show or hide the line of screenshots. **Long-press** (or right-click) it for Clipboard History, Settings, Open at Login and Quit.
+- A clipboard icon sits in the menu bar. **Click** it to open the clipboard. **Long-press** (or right-click) it for Clipboard History, Settings, Open at Login and Quit.
 
 ## What you need
 
@@ -61,7 +54,7 @@ mkdir -p ~/code/ClipboardShelf/Sources/ClipboardShelf && cd ~/code/ClipboardShel
 
 **2. Create each file named in "Source code" below, and paste its contents in exactly as shown**
 
-There are 14 files. Each path is relative to `~/code/ClipboardShelf`:
+There are 10 files. Each path is relative to `~/code/ClipboardShelf`:
 
 - `Package.swift`
 - `Sources/ClipboardShelf/App.swift`
@@ -70,10 +63,6 @@ There are 14 files. Each path is relative to `~/code/ClipboardShelf`:
 - `Sources/ClipboardShelf/HotKey.swift`
 - `Sources/ClipboardShelf/InputSwitcher.swift`
 - `Sources/ClipboardShelf/SettingsView.swift`
-- `Sources/ClipboardShelf/LineStore.swift`
-- `Sources/ClipboardShelf/LineView.swift`
-- `Sources/ClipboardShelf/Rope.swift`
-- `Sources/ClipboardShelf/Animals.swift`
 - `build-app.sh`
 - `make-signing-cert.sh`
 - `.gitignore`
@@ -89,8 +78,7 @@ The first build takes about 1 minute.
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.) 
-- If a window asks whether the app can access your Desktop folder, click **Allow**. Otherwise it can't find your screenshots.
+- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.)
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
 - **Optional, so Accessibility stays on after rebuilding:** run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh` again. It makes a signing certificate that only lives on this Mac; macOS asks for your login password once, to trust it for signing code. Without it, every new build counts as a new app for macOS, and you have to turn Clipboard Shelf off and on again under Accessibility.
 - **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again.
@@ -138,21 +126,17 @@ struct ClipboardShelfApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private var panel: NSPanel!
     private var statusItem: NSStatusItem!
-    private let store = LineStore()
     private let clips = ClipStore()
     private let hotKeys = HotKeyCenter(shortcut: .load())
-    private lazy var popup = ClipboardPopup(store: clips)
+    private lazy var popup = ClipboardPopup(store: clips, hotKeys: hotKeys)
     private var settingsWindow: NSWindow?
     private let menu = NSMenu()
     private let historyItem = NSMenuItem(title: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        makePanel()
         makeMenuBarButton()
-        store.start()
         clips.start()
         popup.onOpenSettings = { [weak self] in self?.showSettings() }
         hotKeys.onPress = { [weak self] in self?.popup.toggle() }
@@ -164,39 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    // A transparent, always-on-top window along the top of the screen. The line of screenshots is drawn inside it.
-    // It starts at the very top of the screen (covering the menu bar) so pictures can fly all the way off the screen.
-    private func makePanel() {
-        guard let screen = NSScreen.main else { return }
-        let area = screen.visibleFrame                          // the screen minus the menu bar and Dock
-        let menuBarHeight = screen.frame.maxY - area.maxY
-        let height: CGFloat = menuBarHeight + 240
-        panel = NSPanel(
-            contentRect: NSRect(x: area.minX, y: screen.frame.maxY - height, width: area.width, height: height),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered, defer: false)
-        panel.level = .statusBar                // above the menu bar, so flying pictures aren't hidden by it
-        panel.isOpaque = false
-        panel.backgroundColor = .clear          // transparent: clicks pass through empty areas (the menu bar still works)
-        panel.hasShadow = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary]  // on every desktop
-
-        let hosting = NSHostingView(rootView: LineView(store: store, topInset: menuBarHeight))
-        hosting.sizingOptions = []              // don't let SwiftUI resize the window
-        panel.contentView = hosting
-        store.hostView = hosting                // needed to drag files into other apps
-        panel.orderFrontRegardless()
-    }
-
-    // The 🧺 in the menu bar: click to show/hide, long-press (or right-click) for the menu
+    // The clipboard icon in the menu bar: click to open the clipboard under it, long-press (or right-click) for the menu
     private func makeMenuBarButton() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         guard let button = statusItem.button else { return }
-        button.title = "🧺"
+        button.image = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: "Clipboard Shelf")
 
         let press = PressView(frame: button.bounds)
         press.autoresizingMask = [.width, .height]
-        press.onClick = { [weak self] in self?.toggle() }
+        press.onClick = { [weak self] in self?.clickedMenuBarButton() }
         press.onLongPress = { [weak self] in self?.showMenu() }
         button.addSubview(press)
 
@@ -212,8 +172,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
-    private func toggle() {
-        if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+    private func clickedMenuBarButton() {
+        // Clicking the icon closes an open clipboard (it loses the keyboard first), so don't reopen it right away
+        guard !popup.isVisible, !popup.justClosed else {
+            popup.hide()
+            return
+        }
+        guard let button = statusItem.button, let window = button.window else { return popup.show() }
+        popup.show(below: window.convertToScreen(button.convert(button.bounds, to: nil)))
     }
 
     private func showMenu() {
@@ -260,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-// A transparent view over the 🧺 that tells a click from a long press
+// A transparent view over the menu bar icon that tells a click from a long press
 final class PressView: NSView {
     var onClick: () -> Void = {}
     var onLongPress: () -> Void = {}
@@ -395,6 +361,7 @@ final class ClipStore: ObservableObject {
     private var thumbnails: [UUID: NSImage] = [:]
     private var fileCache: [UUID: [URL]] = [:]
     private var colorCache: [UUID: NSColor] = [:]
+    private var fileIcons: [UUID: NSImage] = [:]
     private var appIcons: [String: NSImage] = [:]
 
     init(folder: URL = ClipStore.defaultFolder) {
@@ -627,6 +594,14 @@ final class ClipStore: ObservableObject {
         return urls
     }
 
+    func fileIcon(for entry: ClipEntry) -> NSImage {
+        if let cached = fileIcons[entry.id] { return cached }
+        let icon = fileURLs(for: entry).first.map { NSWorkspace.shared.icon(forFile: $0.path) }
+            ?? NSWorkspace.shared.icon(for: .data)
+        fileIcons[entry.id] = icon
+        return icon
+    }
+
     func color(for entry: ClipEntry) -> NSColor? {
         if let cached = colorCache[entry.id] { return cached }
         guard let data = Self.first(PasteType.color, in: formats(for: entry)), let color = Self.decodeColor(data) else { return nil }
@@ -661,6 +636,7 @@ final class ClipStore: ObservableObject {
         thumbnails[entry.id] = nil
         fileCache[entry.id] = nil
         colorCache[entry.id] = nil
+        fileIcons[entry.id] = nil
     }
 
     private func load() {
@@ -924,8 +900,8 @@ import Carbon.HIToolbox
 import SwiftUI
 
 // The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with ⌃V.
-// It's made of liquid glass in the style of GlassDock's Control Center: a stack of frosted glass tiles
-// with a bright rim lit from the top left, white text, round glass buttons and pill buttons.
+// It's drawn in the "neumorphic" soft style: everything is the same light gray, cards rise gently out of it
+// (a white glow on the top left, a soft gray-blue shadow on the bottom right), and the selected card is pressed in.
 
 final class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -935,7 +911,6 @@ final class PopupPanel: NSPanel {
 @MainActor
 final class PopupModel: ObservableObject {
     @Published var selectedID: UUID?
-    @Published var hoveredID: UUID?
     @Published var openCount = 0
 
     func selection(in entries: [ClipEntry]) -> ClipEntry? {
@@ -951,34 +926,41 @@ final class PopupModel: ObservableObject {
 
 @MainActor
 final class ClipboardPopup: NSObject, NSWindowDelegate {
-    static let size = NSSize(width: 412, height: 600)
+    /// The window is a little bigger than the card, so the card's shadow fits around it.
+    static let size = NSSize(width: 448, height: 640)
+    static let margin: CGFloat = 24
 
     let store: ClipStore
+    let hotKeys: HotKeyCenter
     let model = PopupModel()
     var onOpenSettings: @MainActor () -> Void = {}
     private let panel: PopupPanel
+    private let hosting: NSHostingView<ClipboardBoard>
     private var keyMonitor: Any?
+    private var lastHidden = Date.distantPast
+    private weak var cachedScrollView: NSScrollView?
 
-    init(store: ClipStore) {
+    init(store: ClipStore, hotKeys: HotKeyCenter) {
         self.store = store
+        self.hotKeys = hotKeys
         panel = PopupPanel(contentRect: NSRect(origin: .zero, size: Self.size),
                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        hosting = NSHostingView(rootView: ClipboardBoard(store: store, model: model, onChoose: { _, _ in }, onSettings: {}))
         super.init()
-        panel.level = .popUpMenu                 // above the line of screenshots at the top of the screen
+        hosting.rootView = ClipboardBoard(
+            store: store, model: model,
+            onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
+            onSettings: { [weak self] in self?.openSettings() })
+        panel.level = .popUpMenu
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = false                  // the board draws its own shadow
+        panel.hasShadow = false                  // the card draws its own shadow
         panel.acceptsMouseMovedEvents = true
         panel.delegate = self
-        panel.appearance = NSAppearance(named: .darkAqua)   // dark glass with white text, like GlassDock
-        let board = ClipboardBoard(
-            store: store, model: model,
-            onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
-            onSettings: { [weak self] in self?.openSettings() })
-        let hosting = NSHostingView(rootView: board)
+        panel.appearance = NSAppearance(named: .aqua)
         hosting.frame = NSRect(origin: .zero, size: Self.size)
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -986,15 +968,18 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel.isVisible }
 
+    /// Closed a moment ago (clicking the menu bar icon closes it before the click arrives).
+    var justClosed: Bool { Date().timeIntervalSince(lastHidden) < 0.35 }
+
     func toggle() {
         if isVisible { hide() } else { show() }
     }
 
-    func show() {
+    /// Opens next to the text cursor, or under `anchor` (the menu bar icon) when given.
+    func show(below anchor: NSRect? = nil) {
         model.selectedID = nil
-        model.hoveredID = nil
         model.openCount += 1
-        panel.setFrameOrigin(origin())
+        panel.setFrameOrigin(anchor.map(origin(below:)) ?? origin())
         panel.makeKeyAndOrderFront(nil)
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -1003,11 +988,18 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
                 return nil
             }
         }
+        // Scrolling anywhere on the screen scrolls the clipboard while it's open
+        hotKeys.redirectScrolling(to: cardFrameForEvents()) { event in
+            nonisolated(unsafe) let event = event
+            MainActor.assumeIsolated { [weak self] in self?.scroll(with: event) }
+        }
     }
 
     func hide() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        hotKeys.redirectScrolling(to: nil, handler: nil)
+        if panel.isVisible { lastHidden = Date() }
         panel.orderOut(nil)
     }
 
@@ -1015,19 +1007,56 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         hide()
     }
 
-    /// Opens next to the text cursor, like on Windows, or next to the mouse when there's no text cursor.
+    // MARK: Where it opens
+
     private func origin() -> NSPoint {
-        let size = Self.size
         let anchor = Caret.rect() ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
-        let screen = NSScreen.screens.first { $0.frame.contains(anchor.origin) } ?? NSScreen.main ?? NSScreen.screens[0]
-        let area = screen.visibleFrame
-        var x = anchor.minX - 30
-        var y = anchor.minY - size.height + 6        // just below the cursor
-        if y < area.minY { y = anchor.maxY - 6 }     // no room below: just above it
-        x = min(max(x, area.minX), area.maxX - size.width)
-        y = min(max(y, area.minY), area.maxY - size.height)
+        let area = screen(containing: anchor.origin).visibleFrame
+        var x = anchor.minX - Self.margin - 24
+        var y = anchor.minY - Self.size.height + Self.margin - 6       // just below the cursor
+        if y < area.minY - Self.margin { y = anchor.maxY - Self.margin + 6 }   // no room below: just above it
+        x = min(max(x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin)
+        y = min(max(y, area.minY - Self.margin), area.maxY - Self.size.height + Self.margin)
         return NSPoint(x: x, y: y)
     }
+
+    private func origin(below anchor: NSRect) -> NSPoint {
+        let area = screen(containing: anchor.origin).visibleFrame
+        var x = anchor.midX - Self.size.width / 2
+        x = min(max(x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin)
+        return NSPoint(x: x, y: area.maxY - Self.size.height + Self.margin - 6)
+    }
+
+    private func screen(containing point: NSPoint) -> NSScreen {
+        NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    // MARK: Scrolling
+
+    /// The card's area in the coordinates keyboard and mouse events use (top-left origin).
+    private func cardFrameForEvents() -> CGRect {
+        let card = panel.frame.insetBy(dx: Self.margin, dy: Self.margin)
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        return CGRect(x: card.minX, y: mainHeight - card.maxY, width: card.width, height: card.height)
+    }
+
+    private func scroll(with cgEvent: CGEvent) {
+        guard let event = NSEvent(cgEvent: cgEvent), let scrollView = listScrollView() else { return }
+        scrollView.scrollWheel(with: event)
+    }
+
+    private func listScrollView() -> NSScrollView? {
+        if let cachedScrollView, cachedScrollView.window != nil { return cachedScrollView }
+        func find(_ view: NSView) -> NSScrollView? {
+            if let scrollView = view as? NSScrollView { return scrollView }
+            for subview in view.subviews { if let found = find(subview) { return found } }
+            return nil
+        }
+        cachedScrollView = find(hosting)
+        return cachedScrollView
+    }
+
+    // MARK: Choosing and keys
 
     /// Puts the item back on the clipboard and, if that setting is on, pastes it into the app you're using.
     func choose(_ entry: ClipEntry, alternate: Bool) {
@@ -1109,71 +1138,71 @@ struct ClipboardBoard: View {
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
     let onSettings: @MainActor () -> Void
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
-    @State private var settingsHovered = false
 
     var body: some View {
         let entries = store.entries
         let selected = model.selection(in: entries)?.id
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             header
+                .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 6)
             if entries.isEmpty {
-                emptyTile
+                emptyState.padding(22)
                 Spacer(minLength: 0)
             } else {
                 list(entries, selected: selected)
             }
-            settingsTile
+            settingsBar
+                .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 20)
         }
-        .padding(16)
+        .background(PanelSurface())
+        .padding(ClipboardPopup.margin)
         .frame(width: ClipboardPopup.size.width, height: ClipboardPopup.size.height)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, .light)
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "list.clipboard").font(.system(size: 15, weight: .medium))
-            Text("Clipboard").font(.system(size: 13.5, weight: .semibold))
+        HStack(spacing: 12) {
+            Image(systemName: "list.clipboard")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Neu.ink)
+                .frame(width: 38, height: 38)
+                .background(Circle().neuPressed())
+            Text("Clipboard")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(Neu.ink)
             if store.paused {
                 Text("Paused")
-                    .font(.system(size: 11, weight: .semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Capsule().fill(Ink.orange.opacity(0.85)))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(Neu.ink)
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Capsule().fill(Neu.accent))
             }
             Spacer()
             let canClear = store.entries.contains { !$0.pinned }
             Button("Clear all") { store.clearHistory() }
-                .buttonStyle(PillButtonStyle())
+                .buttonStyle(NeuPillButtonStyle())
                 .disabled(!canClear)
-                .opacity(canClear ? 1 : 0.45)
+                .opacity(canClear ? 1 : 0.5)
         }
-        .foregroundStyle(Ink.primary)
-        .textShadow()
-        .padding(.leading, 18).padding(.trailing, 10)
-        .frame(height: 48)
-        .glassTile(radius: 24)
     }
 
     private func list(_ entries: [ClipEntry], selected: UUID?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 18) {
                     ForEach(entries) { entry in
                         ClipTile(store: store, entry: entry, selected: entry.id == selected,
-                                 hovered: entry.id == model.hoveredID, pasteAutomatically: pasteAutomatically,
-                                 onChoose: onChoose)
+                                 pasteAutomatically: pasteAutomatically, onChoose: onChoose)
                             .id(entry.id)
-                            .onHover { inside in
-                                if inside {
-                                    model.hoveredID = entry.id
-                                } else if model.hoveredID == entry.id {
-                                    model.hoveredID = nil
-                                }
-                            }
-                            .onTapGesture { onChoose(entry, false) }
                     }
                 }
+                .padding(.horizontal, 22).padding(.vertical, 16)
             }
             .scrollIndicators(.never)
+            .mask(
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
+                                       .init(color: .black, location: 0.97), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom))
             .onChange(of: model.selectedID) { _, id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
@@ -1184,39 +1213,37 @@ struct ClipboardBoard: View {
         }
     }
 
-    private var emptyTile: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "doc.on.clipboard").font(.system(size: 26)).foregroundStyle(Ink.secondary)
-            Text("Nothing copied yet").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.primary)
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.on.clipboard").font(.system(size: 28, weight: .medium)).foregroundStyle(Neu.soft)
+            Text("Nothing copied yet").font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(Neu.ink)
             Text("Copy some text, a picture, a link or a file, and it shows up here.")
-                .font(.system(size: 12)).foregroundStyle(Ink.secondary).multilineTextAlignment(.center)
+                .font(.system(size: 12)).foregroundStyle(Neu.soft).multilineTextAlignment(.center)
         }
-        .textShadow()
-        .padding(.horizontal, 28).padding(.vertical, 30)
+        .padding(.horizontal, 26).padding(.vertical, 34)
         .frame(maxWidth: .infinity)
-        .glassTile()
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).neuPressed())
     }
 
-    /// Like "GlassDock settings" at the bottom of GlassDock's Control Center.
-    private var settingsTile: some View {
+    private var settingsBar: some View {
         Button { onSettings() } label: {
             HStack(spacing: 10) {
-                Image(systemName: "switch.2").font(.system(size: 15, weight: .medium))
-                Text("Clipboard Shelf settings").font(.system(size: 13, weight: .semibold))
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().neuPressed(depth: 0.7))
+                Text("Settings").font(.system(size: 13, weight: .semibold, design: .rounded))
                 Spacer()
-                Text(pasteAutomatically ? "↩ Paste   ⌘P Pin" : "↩ Copy   ⌘P Pin")
-                    .font(.system(size: 11)).foregroundStyle(Ink.dim)
+                Text(pasteAutomatically ? "↩ Paste   ⌘P Pin   ⌫ Delete" : "↩ Copy   ⌘P Pin   ⌫ Delete")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Neu.soft)
                     .lineLimit(1).fixedSize()
             }
-            .foregroundStyle(Ink.primary)
-            .textShadow()
-            .padding(.horizontal, 18)
-            .frame(height: 44)
-            .contentShape(Rectangle())
+            .foregroundStyle(Neu.ink)
+            .padding(.leading, 8).padding(.trailing, 16)
+            .frame(height: 46)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .glassTile(radius: 22, wash: settingsHovered ? 0.12 : 0)
-        .onHover { settingsHovered = $0 }
+        .buttonStyle(NeuSurfaceButtonStyle(radius: 23))
     }
 }
 
@@ -1226,31 +1253,41 @@ struct ClipTile: View {
     let store: ClipStore
     let entry: ClipEntry
     let selected: Bool
-    let hovered: Bool
     let pasteAutomatically: Bool
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
+    @State private var hovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text(entry.kind.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.secondary)
+                if selected {
+                    Capsule().fill(Neu.accent).frame(width: 14, height: 4)
+                }
+                Text(entry.kind.label.uppercased())
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundStyle(Neu.soft)
                 if entry.pinned {
-                    Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.orange)
+                    Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Neu.accent)
                 }
             }
             content
             meta
         }
-        .textShadow()
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 11)
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassTile(radius: 22, wash: selected ? 0.2 : hovered ? 0.12 : 0, rim: selected ? 1.7 : 1)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .neuSurface(pressed: selected, depth: hovered ? 1.3 : 1))
         .overlay(alignment: .topTrailing) {
-            if hovered || selected { controls.padding(9) }
+            if hovered || selected { controls.padding(10) }
         }
-        .animation(.easeOut(duration: 0.12), value: hovered)
-        .contentShape(Rectangle())
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onHover { hovered = $0 }
+        .onTapGesture { onChoose(entry, false) }
         .contextMenu { menuItems }
+        .animation(.easeOut(duration: 0.15), value: hovered)
+        .animation(.easeOut(duration: 0.15), value: selected)
     }
 
     @ViewBuilder private var content: some View {
@@ -1260,52 +1297,62 @@ struct ClipTile: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .frame(maxWidth: .infinity, maxHeight: 150)
+                    .padding(7)
+                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).neuPressed(depth: 0.8))
             } else {
-                Text(entry.title).font(.system(size: 12.5)).foregroundStyle(Ink.primary)
+                Text(entry.title).font(.system(size: 13)).foregroundStyle(Neu.ink)
             }
         case .file:
-            HStack(spacing: 10) {
-                if let url = store.fileURLs(for: entry).first {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 34, height: 34)
-                }
+            HStack(spacing: 12) {
+                Image(nsImage: store.fileIcon(for: entry))
+                    .resizable().frame(width: 26, height: 26)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().neuPressed(depth: 0.8))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Ink.primary).lineLimit(2)
-                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Ink.secondary).lineLimit(1)
+                    Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink).lineLimit(2)
+                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft).lineLimit(1)
                 }
             }
         case .color:
             HStack(spacing: 12) {
                 Circle()
                     .fill(Color(nsColor: store.color(for: entry) ?? .gray))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 1.5))
                     .frame(width: 34, height: 34)
+                    .padding(4)
+                    .background(Circle().neuSurface(pressed: false, depth: 0.6))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Ink.primary)
-                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Ink.secondary)
+                    Text(entry.title).font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(Neu.ink)
+                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft)
                 }
             }
         case .link:
-            HStack(spacing: 11) {
-                GlassCircle(systemImage: "globe", size: 34)
+            HStack(spacing: 12) {
+                Image(systemName: "globe")
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(Neu.ink)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().neuPressed(depth: 0.8))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.detail).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Ink.primary)
-                    Text(entry.title).font(.system(size: 11.5)).foregroundStyle(Ink.secondary).lineLimit(2)
+                    Text(entry.detail).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink)
+                    Text(entry.title).font(.system(size: 11.5)).foregroundStyle(Neu.soft).lineLimit(2)
                 }
             }
         case .other:
-            HStack(spacing: 11) {
-                GlassCircle(systemImage: "shippingbox", size: 34)
-                Text(entry.title).font(.system(size: 12.5)).foregroundStyle(Ink.primary).lineLimit(2)
+            HStack(spacing: 12) {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 16, weight: .medium)).foregroundStyle(Neu.ink)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().neuPressed(depth: 0.8))
+                Text(entry.title).font(.system(size: 13)).foregroundStyle(Neu.ink).lineLimit(2)
             }
         case .text, .richText:
             Text(entry.title)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Ink.primary)
+                .font(.system(size: 13))
+                .foregroundStyle(Neu.ink)
                 .lineLimit(4)
-                .lineSpacing(1.5)
+                .lineSpacing(2)
+                .padding(.trailing, hovered || selected ? 64 : 0)
         }
     }
 
@@ -1317,20 +1364,25 @@ struct ClipTile: View {
             Text([entry.appName, timeAgo(entry.date)].compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
         }
         .font(.system(size: 11))
-        .foregroundStyle(Ink.secondary)
+        .foregroundStyle(Neu.soft)
     }
 
     private var controls: some View {
-        HStack(spacing: 6) {
-            Button { store.togglePin(entry) } label: { Image(systemName: entry.pinned ? "pin.slash" : "pin") }
-                .buttonStyle(RoundGlassButtonStyle())
-                .help(entry.pinned ? "Unpin" : "Pin")
-            Menu { menuItems } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
-                .background(RoundGlassBackground(pressed: false))
-                .help("More")
+        HStack(spacing: 8) {
+            Button { store.togglePin(entry) } label: {
+                Image(systemName: entry.pinned ? "pin.slash.fill" : "pin.fill")
+                    .foregroundStyle(entry.pinned ? Neu.accent : Neu.ink)
+            }
+            .buttonStyle(NeuCircleButtonStyle())
+            .help(entry.pinned ? "Unpin" : "Pin")
+            Menu { menuItems } label: {
+                Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).foregroundStyle(Neu.ink)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28, height: 28)
+            .background(Circle().neuSurface(pressed: false, depth: 0.5))
+            .help("More")
         }
     }
 
@@ -1358,16 +1410,16 @@ func timeAgo(_ date: Date) -> String {
     return date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))
 }
 
-// MARK: - Liquid glass (GlassDock's look)
+// MARK: - Neumorphic look
 
-/// GlassDock's text colors: white, with softer whites for labels, hints and fills.
-enum Ink {
-    static let primary = Color.white
-    static let secondary = Color.white.opacity(0.72)
-    static let dim = Color.white.opacity(0.42)
-    static let fill = Color.white.opacity(0.16)
-    static let hover = Color.white.opacity(0.26)
-    static let orange = Color(red: 1, green: 0.62, blue: 0.04)
+/// The colors of the soft style: one light gray for everything, white light from the top left,
+/// a gray-blue shadow to the bottom right, dark gray text and a warm yellow accent.
+enum Neu {
+    static let base = Color(hex: 0xE6E9EF)
+    static let shade = Color(hex: 0xA6ABBD)
+    static let ink = Color(hex: 0x3C4252)
+    static let soft = Color(hex: 0x8A90A2)
+    static let accent = Color(hex: 0xF2B93B)
 }
 
 extension Color {
@@ -1377,114 +1429,65 @@ extension Color {
     }
 }
 
-@MainActor
-enum GlassLook {
-    /// For pictures of the popup made off screen, where real glass has nothing behind it to show.
-    static var previewFill: Color?
-}
-
-extension View {
-    /// A tile of frosted glass with a bright rim, lit from the top left.
-    func glassTile(radius: CGFloat = 26, wash: Double = 0, rim: Double = 1) -> some View {
-        modifier(GlassTile(radius: radius, wash: wash, rim: rim))
-    }
-
-    /// A faint shadow under white text, so it reads on any glass.
-    func textShadow() -> some View {
-        shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 0.5)
-    }
-}
-
-struct GlassTile: ViewModifier {
-    let radius: CGFloat
-    let wash: Double          // white over the glass: hover and selection
-    let rim: Double           // rim brightness
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let washed = content.background(shape.fill(Color.white.opacity(wash)))
-        Group {
-            if let fill = GlassLook.previewFill {
-                washed.background(shape.fill(fill)).shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-            } else if #available(macOS 26.0, *) {
-                washed.glassEffect(.regular, in: shape)
-            } else {
-                washed
-                    .background(FrostedGlass().clipShape(shape))
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-            }
+extension Shape {
+    /// Raised out of the background, or pressed into it.
+    @ViewBuilder func neuSurface(pressed: Bool, depth: CGFloat = 1) -> some View {
+        if pressed {
+            neuPressed(depth: depth)
+        } else {
+            fill(Neu.base)
+                .shadow(color: Neu.shade.opacity(0.75), radius: 8 * depth, x: 6 * depth, y: 6 * depth)
+                .shadow(color: .white, radius: 8 * depth, x: -6 * depth, y: -6 * depth)
         }
-        .overlay(shape.strokeBorder(Self.rimGradient(rim), lineWidth: 1).allowsHitTesting(false))
     }
 
-    /// A bright line on the side facing the light (top left), a weaker one on the far side.
-    static func rimGradient(_ strength: Double) -> LinearGradient {
-        LinearGradient(
-            stops: [.init(color: .white.opacity(min(1, 0.62 * strength)), location: 0),
-                    .init(color: .white.opacity(0.16 * strength), location: 0.4),
-                    .init(color: .white.opacity(0.08 * strength), location: 0.7),
-                    .init(color: .white.opacity(min(1, 0.3 * strength)), location: 1)],
-            startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// A well pressed into the background: shadow inside on the top left, light inside on the bottom right.
+    func neuPressed(depth: CGFloat = 1) -> some View {
+        fill(Neu.base
+            .shadow(.inner(color: Neu.shade.opacity(0.8), radius: 4 * depth, x: 3 * depth, y: 3 * depth))
+            .shadow(.inner(color: .white, radius: 4 * depth, x: -3 * depth, y: -3 * depth)))
     }
 }
 
-/// Frosted glass for Macs before macOS 26, which don't have Liquid Glass.
-struct FrostedGlass: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
-
-/// A round glass button, like GlassDock's mute buttons.
-struct RoundGlassBackground: View {
-    let pressed: Bool
+/// The card everything sits on. It floats over the desktop, so it also casts an ordinary drop shadow.
+struct PanelSurface: View {
     var body: some View {
-        Circle()
-            .fill(pressed ? Ink.hover : Ink.fill)
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        shape
+            .fill(Neu.base)
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white, .white.opacity(0)], startPoint: .top, endPoint: .center),
+                                        lineWidth: 1))
+            .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
     }
 }
 
-struct RoundGlassButtonStyle: ButtonStyle {
+/// A raised surface that presses in while you click it.
+struct NeuSurfaceButtonStyle: ButtonStyle {
+    var radius: CGFloat
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(Ink.primary)
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .neuSurface(pressed: configuration.isPressed, depth: 0.7))
+    }
+}
+
+struct NeuPillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(Neu.ink)
+            .padding(.horizontal, 15)
+            .frame(height: 32)
+            .background(Capsule().neuSurface(pressed: configuration.isPressed, depth: 0.55))
+    }
+}
+
+struct NeuCircleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .bold))
             .frame(width: 28, height: 28)
-            .background(RoundGlassBackground(pressed: configuration.isPressed))
-    }
-}
-
-struct GlassCircle: View {
-    let systemImage: String
-    let size: CGFloat
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(size: size * 0.45, weight: .medium))
-            .foregroundStyle(Ink.primary)
-            .frame(width: size, height: size)
-            .background(RoundGlassBackground(pressed: false))
-    }
-}
-
-/// A pill button, like GlassDock's device pickers.
-struct PillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Ink.primary)
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .background(
-                Capsule()
-                    .fill(configuration.isPressed ? Ink.hover : Ink.fill)
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 1)))
+            .background(Circle().neuSurface(pressed: configuration.isPressed, depth: 0.5))
     }
 }
 ```
@@ -1499,7 +1502,8 @@ import Carbon.HIToolbox
 //
 // Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
 // Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
-// The same event tap also switches the input source when you press ⌘⇧ together and let go.
+// The same event tap also switches the input source when you press ⌘⇧ together and let go, and sends
+// scrolling to the clipboard popup while it's open, wherever the pointer is.
 
 /// One key plus modifier keys (fn, ⌃, ⌥, ⇧, ⌘).
 struct Shortcut: Codable, Equatable, Sendable {
@@ -1606,6 +1610,8 @@ final class HotKeyState: @unchecked Sendable {
     var onPress: (@MainActor () -> Void)?
     var onInputSwitch: (@MainActor () -> Void)? = { InputSwitcher.switchToNext() }
     var switchInput = false
+    var scrollFrame: CGRect?                       // the open clipboard popup, in event coordinates
+    var onForeignScroll: ((CGEvent) -> Void)?      // gets scrolling done outside it
     private var chordArmed = false
     private var chordStart: TimeInterval = 0
 
@@ -1651,6 +1657,11 @@ private func keyTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ eve
     case .flagsChanged:
         if state.switchInput { state.modifiersChanged(event.flags) }
         return pass
+    case .scrollWheel:
+        // While the clipboard is open, scrolling elsewhere scrolls the clipboard instead of the window behind it
+        guard let frame = state.scrollFrame, let forward = state.onForeignScroll, !frame.contains(event.location) else { return pass }
+        forward(event)
+        return nil
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
         state.cancelChord()
         return pass
@@ -1728,11 +1739,7 @@ final class HotKeyCenter: ObservableObject {
     @discardableResult
     private func start() -> Bool {
         let registered = shortcut.usesFn || registerHotKey()
-        // The key listener is needed for fn shortcuts and for switching input with ⌘⇧
-        guard shortcut.usesFn || state.switchInput else {
-            waitingForPermission = false
-            return registered
-        }
+        // The key listener is needed for fn shortcuts, ⌘⇧ input switching and scrolling the clipboard
         if startTap() {
             waitingForPermission = false
             return registered
@@ -1758,7 +1765,7 @@ final class HotKeyCenter: ObservableObject {
 
     private func startTap() -> Bool {
         guard state.tap == nil else { return true }
-        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
@@ -1799,6 +1806,12 @@ final class HotKeyCenter: ObservableObject {
             state.tap = nil
             tapSource = nil
         }
+    }
+
+    /// While the clipboard popup is open, scrolling outside `frame` goes to `handler`. Pass nil to stop.
+    func redirectScrolling(to frame: CGRect?, handler: ((CGEvent) -> Void)?) {
+        state.scrollFrame = frame
+        state.onForeignScroll = handler
     }
 
     // MARK: Recording a new shortcut in Settings
@@ -2081,881 +2094,6 @@ struct SettingsView: View {
 }
 ```
 
-### `Sources/ClipboardShelf/LineStore.swift`
-
-```swift
-import AppKit
-import SwiftUI
-import QuickLookThumbnailing
-
-// One screenshot or screen recording on the line
-struct LineItem: Identifiable {
-    let url: URL
-    let date: Date
-    let preview: NSImage?
-    let fromClipboard: Bool     // a screenshot that was only on the clipboard, never saved as a file
-
-    var id: String { url.path }
-    var isVideo: Bool { ["mov", "mp4"].contains(url.pathExtension.lowercased()) }
-
-    // Today's items show the time, older ones the date, always in English (e.g. "14:05", "Nov 22")
-    var title: String {
-        Calendar.current.isDateInToday(date)
-            ? date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "en_GB")))
-            : date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))
-    }
-
-    // A fixed number from the id, so each picture sways by a different amount and speed
-    var seed: Int { id.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } }
-}
-
-@MainActor
-final class LineStore: ObservableObject {
-    @Published var items: [LineItem] = []
-
-    static let maxItems = 20
-    private var thumbs: [URL: NSImage] = [:]                         // thumbnails, cached once made
-    private var lastClipboardChange = NSPasteboard.general.changeCount
-
-    // Clipboard-only screenshots are saved here (a "Clipboard Shelf" folder in Pictures)
-    let clipboardFolder = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Pictures/Clipboard Shelf", isDirectory: true)
-
-    func start() {
-        Task {
-            while true {
-                saveClipboardScreenshot()
-                await refresh()
-                try? await Task.sleep(for: .seconds(1))   // check once a second
-            }
-        }
-    }
-
-    func refresh() async {
-        // Don't refresh while a picture is flying away, so the animation isn't cut off
-        guard leaving.isEmpty else { return }
-        // Saved screenshots/recordings plus saved clipboard screenshots, sorted by time, newest 20
-        var found: [URL: Date] = [:]
-        for (url, date) in files(in: screenshotFolder(), onlyScreenshots: true) { found[url] = date }
-        for (url, date) in files(in: clipboardFolder, onlyScreenshots: false) { found[url] = date }
-        let latest = found.sorted { $0.value > $1.value }.prefix(Self.maxItems)
-
-        var newItems: [LineItem] = []
-        for (url, date) in latest {
-            newItems.append(LineItem(
-                url: url, date: date, preview: await thumbnail(for: url),
-                fromClipboard: url.deletingLastPathComponent().path == clipboardFolder.path))
-        }
-        // Update only when something changed, so the view doesn't keep redrawing (and skip this round if a delete started while thumbnails were loading)
-        guard leaving.isEmpty else { return }
-        if newItems.map(\.id) != items.map(\.id) || newItems.map({ $0.preview == nil }) != items.map({ $0.preview == nil }) {
-            items = newItems
-        }
-    }
-
-    // MARK: Clipboard screenshots
-
-    // When a screenshot only goes to the clipboard (e.g. ⌃⇧⌘4 or WeChat's screenshot tool), save it as a file so it can hang on the line too
-    private func saveClipboardScreenshot() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != lastClipboardChange else { return }
-        lastClipboardChange = pasteboard.changeCount
-
-        // Only plain images count: that's what a screenshot on the clipboard looks like.
-        // Things copied from web pages or Finder come with a URL, file or text, so they don't count.
-        // Pictures put back from the clipboard history aren't new screenshots either.
-        let types = Set(pasteboard.types ?? [])
-        let notScreenshot: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .html, .string, .rtf]
-        guard !ClipStore.isOwnRestore(pasteboard),
-              types.contains(.png) || types.contains(.tiff),
-              notScreenshot.allSatisfy({ !types.contains($0) }),
-              let data = pngData(from: pasteboard) else { return }
-
-        try? FileManager.default.createDirectory(at: clipboardFolder, withIntermediateDirectories: true)
-        let name = "Clipboard Screenshot " + Self.nameFormatter.string(from: Date()) + ".png"
-        try? data.write(to: clipboardFolder.appendingPathComponent(name))
-    }
-
-    private func pngData(from pasteboard: NSPasteboard) -> Data? {
-        if let png = pasteboard.data(forType: .png) { return png }
-        guard let tiff = pasteboard.data(forType: .tiff), let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
-        return bitmap.representation(using: .png, properties: [:])
-    }
-
-    private static let nameFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return formatter
-    }()
-
-    // MARK: Saved screenshots
-
-    // Screenshots go to the Desktop by default; if you picked another location in the Screenshot app, use that
-    private func screenshotFolder() -> URL {
-        if let path = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") {
-            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
-    }
-
-    private func files(in folder: URL, onlyScreenshots: Bool) -> [(URL, Date)] {
-        let types = ["png", "jpg", "jpeg", "heic", "mov", "mp4"]
-        let all = (try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.creationDateKey], options: .skipsHiddenFiles)) ?? []
-
-        return all.compactMap { url in
-            guard types.contains(url.pathExtension.lowercased()) else { return nil }
-            if onlyScreenshots, !Self.isScreenCapture(url) { return nil }
-            let date = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
-            return (url, date)
-        }
-    }
-
-    // macOS marks every screenshot with a hidden tag, whatever language the Mac uses.
-    // Screen recordings may not have the tag, so also accept files whose names carry a date and time:
-    // that's how macOS names screenshots and recordings in every language ("Screenshot 2026-11-23 at 14.05.09").
-    private static func isScreenCapture(_ url: URL) -> Bool {
-        if getxattr(url.path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, 0) > 0 { return true }
-        let stamp = #"\d{4}-\d{2}-\d{2}.*\d{1,2}\.\d{2}\.\d{2}"#
-        return url.lastPathComponent.range(of: stamp, options: .regularExpression) != nil
-    }
-
-    // Quick Look makes thumbnails for both pictures and videos
-    private func thumbnail(for url: URL) async -> NSImage? {
-        if let cached = thumbs[url] { return cached }
-        let request = QLThumbnailGenerator.Request(
-            fileAt: url, size: CGSize(width: 160, height: 100), scale: 2, representationTypes: .thumbnail)
-        guard let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
-        thumbs[url] = rep.nsImage
-        return rep.nsImage
-    }
-
-    // MARK: Click and right-click menu
-
-    func open(_ item: LineItem) {
-        NSWorkspace.shared.open(item.url)
-    }
-
-    func revealInFinder(_ item: LineItem) {
-        NSWorkspace.shared.activateFileViewerSelecting([item.url])
-    }
-
-    // Delete: move the file to the Trash (so it can be recovered), flip the picture twice and blow it away,
-    // and take it off the line only after it's gone
-    nonisolated static let deleteDuration = 2.6
-    @Published private(set) var leaving: Set<String> = []     // pictures currently flying away
-
-    func delete(_ item: LineItem) {
-        guard !leaving.contains(item.id) else { return }
-        try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-        thumbs[item.url] = nil
-        leaving.insert(item.id)
-        Task {
-            try? await Task.sleep(for: .seconds(Self.deleteDuration))
-            items.removeAll { $0.id == item.id }
-            leaving.remove(item.id)
-        }
-    }
-
-    // MARK: Dragging files into other apps (WeChat, Word...)
-
-    weak var hostView: NSView?                 // the view the line lives in, needed to start a drag
-    private let dragSource = FileDragSource()
-
-    // returns true if the drag started
-    func beginFileDrag(_ item: LineItem) -> Bool {
-        guard let view = hostView, let event = NSApp.currentEvent,
-              event.type == .leftMouseDragged else { return false }
-        let image = item.preview ?? NSWorkspace.shared.icon(forFile: item.url.path)
-        let scale = min(1, 120 / max(image.size.width, image.size.height, 1))
-        let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-        let point = view.convert(event.locationInWindow, from: nil)
-        let dragItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
-        dragItem.setDraggingFrame(NSRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
-                                         width: size.width, height: size.height), contents: image)
-        view.beginDraggingSession(with: [dragItem], event: event, source: dragSource)
-        return true
-    }
-}
-
-@MainActor
-final class FileDragSource: NSObject, NSDraggingSource {
-    func draggingSession(_ session: NSDraggingSession,
-                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .copy : []
-    }
-}
-```
-
-### `Sources/ClipboardShelf/LineView.swift`
-
-```swift
-import SwiftUI
-import UniformTypeIdentifiers
-
-struct LineView: View {
-    @ObservedObject var store: LineStore
-    var topInset: CGFloat = 0          // height taken by the menu bar at the top of the window
-
-    var body: some View {
-        GeometryReader { geo in
-            let rope = Rope(width: geo.size.width, topY: topInset + 44)
-
-            ZStack(alignment: .topLeading) {
-                // The hanging screenshots and recordings; scrolls sideways when there are too many
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 22) {
-                        ForEach(store.items) { item in
-                            HangingCard(item: item)
-                                .onTapGesture { store.open(item) }
-                                .contextMenu {
-                                    Button("Open") { store.open(item) }
-                                    Button("Show in Finder") { store.revealInFinder(item) }
-                                    Divider()
-                                    Button("Move to Trash", role: .destructive) { store.delete(item) }
-                                }
-                                .modifier(PullUpToDelete(item: item, store: store,
-                                                         leaving: store.leaving.contains(item.id)))
-                                .modifier(Sway(seed: item.seed))
-                                // Using its position on screen: tilt to match that part of the rope, then move down to the rope's height,
-                                // so the picture's top edge sits right on the rope
-                                .visualEffect { content, proxy in
-                                    let x = proxy.frame(in: .global).midX
-                                    return content
-                                        .rotationEffect(.radians(rope.angle(at: x)), anchor: .top)
-                                        .offset(y: rope.y(at: x) - rope.topY)
-                                }
-                                // New pictures fade in. A deleted one is already out of sight when its animation ends, so just remove it
-                                .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.85, anchor: .top)),
-                                                        removal: .identity))
-                        }
-                    }
-                    .padding(.horizontal, 60)
-                    .padding(.top, rope.topY - 2)          // picture tops sit on the rope (2 pt higher, so the rope covers the top edge)
-                    .padding(.bottom, rope.sag + 12)
-                }
-                .scrollClipDisabled()                      // flying pictures can leave the scroll area
-
-                // The rope (drawn in front of the pictures)
-                RopeShape(rope: rope)
-                    .stroke(Color(red: 0.66, green: 0.52, blue: 0.38),
-                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .overlay(
-                        RopeShape(rope: rope)
-                            .stroke(Color.white.opacity(0.35),
-                                    style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 4])))
-                    .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
-                    .allowsHitTesting(false)
-
-                // The animals
-                AnimalsView(rope: rope)
-            }
-        }
-        .animation(.spring(duration: 0.5), value: store.items.map(\.id))
-    }
-}
-
-// Hold a picture to drag it anywhere; it follows the mouse:
-//   pull it up more than 70 pt and let go → delete (flips twice, blows away)
-//   let go before that → springs back onto the rope
-//   drag it down → drop the file into another app (WeChat, Word...)
-struct PullUpToDelete: ViewModifier {
-    let item: LineItem
-    let store: LineStore
-    let leaving: Bool                           // flying away
-    @State private var pull: CGSize = .zero
-    @State private var flight = 0.0             // fly-away animation progress (0 to 1)
-    @State private var draggingFile = false
-    @GestureState private var pressing = false  // still held down (turns false by itself if the drag is interrupted)
-    private let threshold: CGFloat = 70
-
-    func body(content: Content) -> some View {
-        let ready = pull.height < -threshold && !leaving
-        content
-            .overlay(alignment: .top) {
-                if ready {
-                    // Pulled far enough: a small trash can shows that letting go deletes it
-                    Image(systemName: "trash.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(.red.opacity(0.85), in: Circle())
-                        .offset(y: -12)
-                        .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .scaleEffect(ready ? 1.06 : 1)
-            .animation(.spring(duration: 0.2), value: ready)      // animate only the trash can and the zoom, not the drag itself
-            .offset(pull)                                          // follow the mouse
-            .modifier(FloatAway(progress: flight))
-            .gesture(
-                DragGesture(minimumDistance: 3, coordinateSpace: .global)
-                    .updating($pressing) { _, state, _ in state = true }
-                    .onChanged { value in
-                        guard !leaving, !draggingFile else { return }
-                        let t = value.translation
-                        // Clearly dragging down: drag the file out instead
-                        if t.height > 28, t.height > abs(t.width), store.beginFileDrag(item) {
-                            draggingFile = true
-                            withAnimation(.spring(duration: 0.3)) { pull = .zero }
-                            return
-                        }
-                        pull = CGSize(width: t.width, height: t.height > 0 ? t.height * 0.4 : t.height)
-                    }
-                    .onEnded { value in
-                        guard !leaving, !draggingFile else { return }
-                        if value.translation.height < -threshold {
-                            store.delete(item)                     // fly away from where it was pulled to
-                        } else {
-                            springBack()
-                        }
-                    }
-            )
-            .allowsHitTesting(!leaving)
-            .onChange(of: pressing) { _, isPressing in
-                // Released (or the drag was interrupted): spring back unless it's flying away
-                if !isPressing {
-                    draggingFile = false
-                    if !store.leaving.contains(item.id) && pull != .zero { springBack() }
-                }
-            }
-            .onChange(of: leaving, initial: true) { _, isLeaving in
-                if isLeaving && flight == 0 {
-                    withAnimation(.linear(duration: LineStore.deleteDuration)) { flight = 1 }
-                }
-            }
-    }
-
-    private func springBack() {
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.55)) { pull = .zero }
-    }
-}
-
-// Delete animation: flips over twice, then a light wind carries it off, shrinking as it goes (kept small so it's easy on the eyes)
-struct FloatAway: ViewModifier, Animatable {
-    var progress: Double     // 0 = hanging, 1 = gone
-
-    nonisolated var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let p = progress
-        // First 45%: flip over twice (slow-fast-slow), shrinking while flipping, with almost no perspective so it never suddenly grows.
-        // After the two flips it tips another 78° and lies flat, like a sheet of paper carried by the wind
-        let a = min(p / 0.45, 1)
-        let flip = a * a * (3 - 2 * a)
-        // Last 55%: lying flat, it drifts up and to the right, smaller and fainter, bobbing slightly
-        let b = max(0, (p - 0.45) / 0.55)
-        let scale = (1 - 0.45 * flip) * (1 - 0.92 * pow(b, 0.9))
-        let x = 90 * pow(b, 1.3) + sin(b * 2 * .pi) * 8
-        let y = -10 * flip - 110 * b
-        let tilt = (720 + 78) * flip + sin(b * 3 * .pi) * 6
-        content
-            .rotation3DEffect(.degrees(tilt), axis: (x: 1, y: 0, z: 0), perspective: 0.15)
-            .rotationEffect(.degrees(sin(b * 2 * .pi) * 6))
-            .scaleEffect(scale)
-            .offset(x: x, y: y)
-            .opacity(b < 0.65 ? 1 : 1 - (b - 0.65) / 0.35)
-            .overlay {
-                if p > 0 { WindStreaks(progress: p).offset(y: -30) }
-            }
-    }
-}
-
-// Wind: a few white streaks sweep from left to right, each curling at the end
-struct WindStreaks: View {
-    let progress: Double
-
-    // Each streak: height, start, end (as fractions of the canvas), curl size, start time, line width
-    private static let streaks: [(y: Double, from: Double, to: Double, curl: Double, delay: Double, width: Double)] = [
-        (0.55, 0.05, 0.70, 9, 0.30, 1.4),
-        (0.30, 0.15, 0.80, 7, 0.40, 1.2),
-        (0.75, 0.10, 0.65, 0, 0.48, 1.0),
-    ]
-
-    var body: some View {
-        Canvas { context, size in
-            for streak in Self.streaks {
-                let life = (progress - streak.delay) / 0.45          // each streak lasts 45% of the animation
-                guard life > 0, life < 1 else { continue }
-                let path = Self.path(streak, in: size).trimmedPath(from: max(0, life - 0.4), to: life)
-                context.stroke(path, with: .color(.white.opacity(0.45 * sin(life * .pi))),
-                               style: StrokeStyle(lineWidth: streak.width, lineCap: .round))
-            }
-        }
-        .frame(width: 260, height: 170)
-        .shadow(color: .black.opacity(0.15), radius: 1)     // faint, but still visible on light backgrounds
-        .allowsHitTesting(false)
-    }
-
-    private static func path(_ s: (y: Double, from: Double, to: Double, curl: Double, delay: Double, width: Double),
-                             in size: CGSize) -> Path {
-        let y = s.y * size.height
-        let x0 = s.from * size.width, x1 = s.to * size.width
-        var path = Path()
-        path.move(to: CGPoint(x: x0, y: y))
-        // wavy line to the right
-        path.addCurve(to: CGPoint(x: x1, y: y - 12),
-                      control1: CGPoint(x: x0 + (x1 - x0) * 0.35, y: y - 16),
-                      control2: CGPoint(x: x0 + (x1 - x0) * 0.65, y: y + 10))
-        // small curl at the end
-        if s.curl > 0 {
-            path.addArc(center: CGPoint(x: x1, y: y - 12 - s.curl), radius: s.curl,
-                        startAngle: .degrees(90), endAngle: .degrees(-200), clockwise: true)
-        }
-        return path
-    }
-}
-
-// Gentle swaying; each picture swings by a different amount and speed
-struct Sway: ViewModifier {
-    let seed: Int
-    @State private var swinging = false
-
-    func body(content: Content) -> some View {
-        let degrees = 1.2 + Double(seed % 5) * 0.4
-        let duration = 1.6 + Double(seed % 7) * 0.15
-        content
-            .rotationEffect(.degrees(swinging ? degrees : -degrees), anchor: .top)
-            .onAppear {
-                withAnimation(.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
-                    swinging = true
-                }
-            }
-    }
-}
-
-struct HangingCard: View {
-    let item: LineItem
-
-    var body: some View {
-        VStack(spacing: 3) {
-            picture
-
-            Text(item.title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.8), radius: 1.5, y: 0.5)   // a shadow keeps it readable on the transparent background
-                .lineLimit(1)
-                .frame(maxWidth: 140)
-        }
-    }
-
-    private func fitted(_ size: CGSize, maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize {
-        guard size.width > 0, size.height > 0 else { return CGSize(width: maxWidth, height: maxHeight) }
-        let scale = min(maxWidth / size.width, maxHeight / size.height)
-        return CGSize(width: size.width * scale, height: size.height * scale)
-    }
-
-    // No frame, just the picture itself
-    @ViewBuilder
-    private var picture: some View {
-        if let preview = item.preview {
-            // Sized from the picture's own aspect ratio (max 140×88) so the frame matches the picture and its top edge is at the top
-            let size = fitted(preview.size, maxWidth: 140, maxHeight: 88)
-            Image(nsImage: preview)
-                .resizable()
-                .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay {
-                    if item.isVideo {
-                        Image(systemName: "play.circle.fill")
-                            .font(.system(size: 26))
-                            .foregroundStyle(.white, .black.opacity(0.4))
-                    }
-                }
-                // Screenshots that were only on the clipboard get a small badge in the bottom-right corner
-                .overlay(alignment: .bottomTrailing) {
-                    if item.fromClipboard {
-                        Image(systemName: "doc.on.clipboard.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white)
-                            .padding(4)
-                            .background(.black.opacity(0.45), in: Circle())
-                            .padding(4)
-                    }
-                }
-                .shadow(color: .black.opacity(0.3), radius: 4, y: 3)
-        } else {
-            Image(systemName: item.isVideo ? "film" : "photo")
-                .font(.system(size: 34))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.5), radius: 2)
-                .frame(width: 88, height: 60)
-        }
-    }
-}
-```
-
-### `Sources/ClipboardShelf/Rope.swift`
-
-```swift
-import SwiftUI
-
-// The rope's shape: high at both ends, sagging in the middle
-struct Rope: Sendable {
-    var width: CGFloat
-    var topY: CGFloat = 44      // height of the ends (leaves room above for the animals)
-    var sag: CGFloat = 38       // how far the middle sags
-
-    // rope height at x
-    func y(at x: CGFloat) -> CGFloat {
-        guard width > 0 else { return topY }
-        let u = (x - width / 2) / (width / 2)          // -1 at the left end, 0 in the middle, 1 at the right end
-        return topY + sag * (1 - u * u)
-    }
-
-    // rope angle at x (animals standing there tilt to match)
-    func angle(at x: CGFloat) -> CGFloat {
-        guard width > 0 else { return 0 }
-        let half = width / 2
-        return atan(-sag * 2 * (x - half) / (half * half))
-    }
-}
-
-struct RopeShape: Shape {
-    let rope: Rope
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: 0, y: rope.topY))
-        // A control point at twice the sag draws exactly the y(at:) curve above
-        path.addQuadCurve(to: CGPoint(x: rect.width, y: rope.topY),
-                          control: CGPoint(x: rect.width / 2, y: rope.topY + rope.sag * 2))
-        return path
-    }
-}
-```
-
-### `Sources/ClipboardShelf/Animals.swift`
-
-```swift
-import SwiftUI
-import Observation
-
-// Little animals walking back and forth on the rope.
-// Drawn entirely in code with circles and ovals, on a 24×18 grid, facing right.
-// Walking has two frames: the legs close and open, and the body lifts a little on the open frame.
-// Now and then an animal stops to graze.
-
-enum AnimalKind {
-    case sheep, pig, cow, rooster
-}
-
-enum Pose {
-    case walk0     // legs together
-    case walk1     // legs apart (the body lifts a little)
-    case nibble    // stopped, head down, grazing
-}
-
-// MARK: - The herd (moves every 70 ms)
-
-@MainActor
-@Observable
-final class Herd {
-    struct Member: Identifiable {
-        let id: Int
-        let kind: AnimalKind
-        let scale: Double          // screen points per grid unit (the lamb is smaller)
-        var x: Double
-        var facing: Double         // 1 = facing right, -1 = facing left
-        var nibble = 0             // ticks of grazing left
-        var step = 0               // steps walked
-
-        var pose: Pose { nibble > 0 ? .nibble : (step % 2 == 1 ? .walk1 : .walk0) }
-        var bob: Double { pose == .walk1 ? -1 : 0 }
-    }
-
-    static let tick = 0.07                 // one tick = 70 ms
-    static let stepTicks = 3               // switch legs every 3 ticks
-    static let speed = 16.0                // grid units walked per second
-    static let nibbleChance = 0.004        // 0.4% chance per tick of stopping to graze
-    static let nibbleTicks = 18...36       // graze for 1.3 to 2.5 seconds
-
-    var members: [Member] = []
-    @ObservationIgnored var width: Double = 0
-    @ObservationIgnored private var ticks = 0
-    @ObservationIgnored private var timer: Timer?
-
-    func start(width: Double) {
-        self.width = width
-        guard timer == nil else { return }
-        // Two sheep (one is a lamb), a pig, a cow and a rooster
-        let lineup: [(AnimalKind, Double)] = [(.sheep, 2.0), (.sheep, 1.5), (.pig, 2.0), (.cow, 2.1), (.rooster, 1.9)]
-        members = lineup.shuffled().enumerated().map { index, animal in
-            Member(id: index, kind: animal.0, scale: animal.1,
-                   x: .random(in: 60...max(61, width - 60)), facing: Bool.random() ? 1 : -1)
-        }
-        let timer = Timer(timeInterval: Self.tick, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.step() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    private func step() {
-        ticks += 1
-        let left = 30.0, right = width - 30
-        for i in members.indices {
-            var m = members[i]
-            if m.nibble > 0 {
-                m.nibble -= 1
-            } else {
-                m.x += m.facing * Self.speed * m.scale * Self.tick
-                if m.x >= right || m.x <= left {
-                    // Reached the end: turn around and graze for a bit
-                    m.x = min(max(m.x, left), right)
-                    m.facing = -m.facing
-                    m.nibble = Int.random(in: Self.nibbleTicks)
-                } else if Double.random(in: 0..<1) < Self.nibbleChance {
-                    m.nibble = Int.random(in: Self.nibbleTicks)
-                }
-                if ticks % Self.stepTicks == 0 { m.step += 1 }
-            }
-            members[i] = m
-        }
-    }
-}
-
-struct AnimalsView: View {
-    let rope: Rope
-    @State private var herd = Herd()
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(herd.members) { m in
-                let x = CGFloat(m.x)
-                let feet = (17.2 - 9) * m.scale        // distance from the canvas center to the feet
-                AnimalSprite(kind: m.kind, pose: m.pose, scale: m.scale)
-                    .scaleEffect(x: m.facing, y: 1)     // drawn facing right; mirrored when walking left
-                    .rotationEffect(.radians(rope.angle(at: x)), anchor: UnitPoint(x: 0.5, y: 17.2 / 18))
-                    .shadow(color: .black.opacity(0.3), radius: 1.2, y: 1)
-                    .position(x: x, y: rope.y(at: x) - feet + 1 + m.bob)
-                    .animation(.linear(duration: Herd.tick), value: m.x)   // glide smoothly between ticks
-            }
-        }
-        .allowsHitTesting(false)                        // animals can't be clicked; clicks pass through
-        .onAppear { herd.start(width: Double(rope.width)) }
-        .onChange(of: rope.width) { _, width in herd.width = Double(width) }
-    }
-}
-
-// MARK: - Drawing one animal
-
-struct AnimalSprite: View {
-    let kind: AnimalKind
-    let pose: Pose
-    let scale: Double
-
-    var body: some View {
-        Canvas { context, _ in
-            AnimalPainter(u: CGFloat(scale), pose: pose).draw(kind, in: context)
-        }
-        .frame(width: 24 * scale, height: 18 * scale)
-    }
-}
-
-// All coordinates are grid units (24×18, origin at top left, facing right), multiplied by u when drawn
-struct AnimalPainter {
-    let u: CGFloat
-    let pose: Pose
-
-    static let wool = hex(0xfbfaf4), woolEdge = hex(0xa7aab2), face = hex(0x4b4f59)
-    static let blush = hex(0xff9fb0), pupil = hex(0x111111)
-
-    // legs in (1), out (-1), or even while grazing (0)
-    private var legShift: CGFloat {
-        switch pose {
-        case .walk0: return 1
-        case .walk1: return -1
-        case .nibble: return 0
-        }
-    }
-    private var nibbling: Bool { pose == .nibble }
-
-    func draw(_ kind: AnimalKind, in ctx: GraphicsContext) {
-        switch kind {
-        case .sheep: sheep(ctx)
-        case .pig: pig(ctx)
-        case .cow: cow(ctx)
-        case .rooster: rooster(ctx)
-        }
-    }
-
-    // MARK: Sheep
-
-    private func sheep(_ ctx: GraphicsContext) {
-        fourLegs(ctx, color: Self.face, width: 1.7, top: 11.5)
-        let puffs: [(CGFloat, CGFloat)] = [(6.5, 7.2), (9.8, 5.6), (13.4, 5.8), (16.0, 7.6), (15.2, 10.6),
-                                           (11.0, 11.4), (7.0, 10.6), (4.6, 9.0), (10.8, 8.4)]
-        // Draw the 9 puffs slightly larger in gray, then cover them in wool color → only a gray outline is left
-        for (cx, cy) in puffs { fill(ctx, oval(cx - 3.8, cy - 3.8, cx + 3.8, cy + 3.8), Self.woolEdge) }
-        for (cx, cy) in puffs { fill(ctx, oval(cx - 3.3, cy - 3.3, cx + 3.3, cy + 3.3), Self.wool) }
-        let headY: CGFloat = nibbling ? 9.4 : 5.4
-        fill(ctx, oval(17.4, headY, 23.2, headY + 5.6), Self.face)              // head
-        fill(ctx, oval(17.0, headY + 0.4, 19.2, headY + 2.0), Self.face)        // ear
-        eye(ctx, 20.9, headY + 2.0)
-        fill(ctx, oval(21.0, headY + 3.6, 22.4, headY + 4.4), Self.blush)       // blush
-    }
-
-    // MARK: Pig
-
-    private func pig(_ ctx: GraphicsContext) {
-        let pink = Self.hex(0xffc8d2), edge = Self.hex(0xe48ea3), leg = Self.hex(0xf4a9b8)
-        let snout = Self.hex(0xf7a3b4), nostril = Self.hex(0xc0647a)
-        fourLegs(ctx, color: leg, width: 1.9, top: 10.8)
-        ctx.stroke(oval(1.9, 6.0, 3.9, 8.0), with: .color(edge), lineWidth: 0.55 * u)  // curly tail
-        fill(ctx, oval(3.0, 4.0, 18.0, 13.7), edge)
-        fill(ctx, oval(3.5, 4.5, 17.5, 13.2), pink)                              // body
-        let headY: CGFloat = nibbling ? 7.6 : 4.4
-        fill(ctx, triangle((16.4, headY + 1.4), (17.2, headY - 1.4), (18.6, headY + 0.8)), leg)  // back ear
-        fill(ctx, oval(15.3, headY - 0.5, 22.7, headY + 6.5), edge)
-        fill(ctx, oval(15.8, headY, 22.2, headY + 6.0), pink)                    // head
-        fill(ctx, triangle((17.8, headY + 1.0), (19.0, headY - 1.6), (20.2, headY + 0.8)), leg)  // front ear
-        fill(ctx, oval(20.9, headY + 2.2, 23.8, headY + 4.6), snout)             // snout
-        fill(ctx, oval(21.6, headY + 3.0, 22.2, headY + 3.8), nostril)
-        fill(ctx, oval(22.6, headY + 3.0, 23.2, headY + 3.8), nostril)
-        eye(ctx, 19.4, headY + 2.0)
-        fill(ctx, oval(17.8, headY + 3.8, 19.2, headY + 4.6), Self.blush)
-    }
-
-    // MARK: Cow
-
-    private func cow(_ ctx: GraphicsContext) {
-        let white = Self.wool, edge = Self.woolEdge, spot = Self.face
-        let muzzle = Self.hex(0xffc9cf), nostril = Self.hex(0xc0647a), horn = Self.hex(0xf3e2b3)
-        fourLegs(ctx, color: white, width: 1.8, top: 10.5, edge: edge, hoof: spot)
-        var tail = Path()                                                        // tail
-        tail.move(to: pt(3.4, 6.2))
-        tail.addQuadCurve(to: pt(2.2, 10.6), control: pt(1.8, 7.0))
-        ctx.stroke(tail, with: .color(spot), style: StrokeStyle(lineWidth: 0.5 * u, lineCap: .round))
-        fill(ctx, oval(1.5, 10.0, 2.9, 11.9), spot)
-        fill(ctx, rounded(2.5, 4.1, 18.1, 13.1, 3.7), edge)
-        let torso = rounded(3.0, 4.6, 17.6, 12.6, 3.2)
-        fill(ctx, torso, white)                                                  // body
-        var spots = ctx                                                          // black spots
-        spots.clip(to: torso)
-        fill(spots, oval(4.8, 5.0, 9.4, 8.8), spot)
-        fill(spots, oval(10.6, 8.6, 15.0, 13.0), spot)
-        fill(spots, oval(14.2, 3.8, 17.8, 7.0), spot)
-        let headY: CGFloat = nibbling ? 7.6 : 3.6
-        fill(ctx, oval(17.6, headY - 1.3, 18.8, headY + 0.6), horn)              // little horn
-        fill(ctx, oval(20.4, headY - 1.3, 21.6, headY + 0.6), horn)
-        fill(ctx, oval(15.4, headY + 0.6, 18.2, headY + 2.4), edge)
-        fill(ctx, oval(15.7, headY + 0.9, 17.9, headY + 2.1), white)             // ear
-        fill(ctx, oval(16.3, headY - 0.5, 22.9, headY + 6.3), edge)
-        let head = oval(16.8, headY, 22.4, headY + 5.8)
-        fill(ctx, head, white)                                                   // head
-        var patch = ctx
-        patch.clip(to: head)
-        fill(patch, oval(16.0, headY - 1.0, 20.2, headY + 2.8), spot)           // black patch around the eye
-        fill(ctx, oval(19.4, headY + 3.1, 23.8, headY + 6.2), muzzle)            // pink muzzle
-        fill(ctx, oval(20.6, headY + 4.2, 21.2, headY + 5.0), nostril)
-        fill(ctx, oval(22.0, headY + 4.2, 22.6, headY + 5.0), nostril)
-        eye(ctx, 19.9, headY + 2.0)
-    }
-
-    // MARK: Rooster
-
-    private func rooster(_ ctx: GraphicsContext) {
-        let body = Self.hex(0xd9774a), edge = Self.hex(0xa9502c), wing = Self.hex(0xb85c34)
-        let neck = Self.hex(0xf0a45a), neckEdge = Self.hex(0xc9783a)
-        let red = Self.hex(0xe63946), yellow = Self.hex(0xf2b134)
-        let feathers = [Self.hex(0x1f3d45), Self.hex(0x2f5d62), Self.hex(0x3e7a6e)]
-        // Two yellow legs that also open and close, with three toes each
-        for (index, lx) in [9.4, 11.8].enumerated() {
-            let x0 = CGFloat(lx) + (index == 0 ? legShift : -legShift) * 0.6
-            fill(ctx, rounded(x0, 12.6, x0 + 0.9, 17.2, 0.45), yellow)
-            fill(ctx, rounded(x0 - 0.5, 16.5, x0 + 2.2, 17.2, 0.35), yellow)
-        }
-        // Big raised tail (three dark green feathers)
-        fill(ctx, oval(1.0, 3.6, 8.6, 6.0, rotation: -0.95, around: (5.6, 7.6)), feathers[0])
-        fill(ctx, oval(0.8, 6.0, 8.0, 8.4, rotation: -0.55, around: (5.6, 8.6)), feathers[1])
-        fill(ctx, oval(1.2, 8.6, 7.8, 10.8, rotation: -0.15, around: (5.8, 9.6)), feathers[2])
-        // Body and wing
-        fill(ctx, oval(5.3, 6.1, 16.5, 14.9), edge)
-        fill(ctx, oval(5.8, 6.6, 16.0, 14.4), body)
-        fill(ctx, oval(7.2, 9.0, 12.8, 12.6), wing)
-        // Neck and head (lowered while grazing)
-        let dy: CGFloat = nibbling ? 3.0 : 0
-        fill(ctx, oval(12.5, 4.3 + dy, 18.1, 11.5), neckEdge)
-        fill(ctx, oval(13.0, 4.8 + dy, 17.6, 11.0), neck)
-        fill(ctx, oval(13.1, 2.5 + dy, 18.9, 8.1 + dy), neckEdge)
-        fill(ctx, oval(13.6, 3.0 + dy, 18.4, 7.6 + dy), neck)
-        // Red comb and wattle, yellow beak
-        fill(ctx, oval(14.0, 1.6 + dy, 15.8, 3.4 + dy), red)
-        fill(ctx, oval(15.1, 1.0 + dy, 17.1, 3.0 + dy), red)
-        fill(ctx, oval(16.4, 1.6 + dy, 18.0, 3.4 + dy), red)
-        fill(ctx, triangle((18.2, 4.6 + dy), (20.4, 5.5 + dy), (18.2, 6.4 + dy)), yellow)
-        fill(ctx, oval(17.4, 6.0 + dy, 18.8, 8.4 + dy), red)
-        eye(ctx, 16.7, 4.8 + dy)
-    }
-
-    // MARK: Drawing helpers
-
-    // Four upright legs in two pairs: one pair moves in while the other moves out
-    private func fourLegs(_ ctx: GraphicsContext, color: Color, width: CGFloat, top: CGFloat,
-                          edge: Color? = nil, hoof: Color? = nil) {
-        for (index, lx) in [6.0, 9.0, 13.5, 16.5].enumerated() {
-            let x0 = CGFloat(lx) + (index % 2 == 0 ? legShift : -legShift) * 0.6
-            if let edge { fill(ctx, rounded(x0 - 0.4, top, x0 + width + 0.4, 17.6, 1.0), edge) }
-            fill(ctx, rounded(x0, top, x0 + width, 17.2, 0.8), color)
-            if let hoof { fill(ctx, rounded(x0, 16.0, x0 + width, 17.2, 0.6), hoof) }
-        }
-    }
-
-    // White of the eye plus a pupil set slightly down and right, looking ahead
-    private func eye(_ ctx: GraphicsContext, _ x: CGFloat, _ y: CGFloat) {
-        fill(ctx, oval(x - 0.9, y - 0.9, x + 0.9, y + 0.9), .white)
-        fill(ctx, oval(x - 0.35, y - 0.35, x + 0.45, y + 0.45), Self.pupil)
-    }
-
-    private func fill(_ ctx: GraphicsContext, _ path: Path, _ color: Color) {
-        ctx.fill(path, with: .color(color))
-    }
-
-    private func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * u, y: y * u) }
-
-    // Oval from its top-left and bottom-right corners (like Pillow)
-    private func oval(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat) -> Path {
-        Path(ellipseIn: CGRect(x: x0 * u, y: y0 * u, width: (x1 - x0) * u, height: (y1 - y0) * u))
-    }
-
-    // Same, rotated around a point (for the rooster's tail feathers)
-    private func oval(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat,
-                      rotation: CGFloat, around p: (CGFloat, CGFloat)) -> Path {
-        let c = pt(p.0, p.1)
-        return oval(x0, y0, x1, y1).applying(
-            CGAffineTransform(translationX: -c.x, y: -c.y)
-                .concatenating(CGAffineTransform(rotationAngle: rotation))
-                .concatenating(CGAffineTransform(translationX: c.x, y: c.y)))
-    }
-
-    private func rounded(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat, _ r: CGFloat) -> Path {
-        Path(roundedRect: CGRect(x: x0 * u, y: y0 * u, width: (x1 - x0) * u, height: (y1 - y0) * u),
-             cornerRadius: r * u)
-    }
-
-    private func triangle(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), _ c: (CGFloat, CGFloat)) -> Path {
-        var path = Path()
-        path.move(to: pt(a.0, a.1))
-        path.addLine(to: pt(b.0, b.1))
-        path.addLine(to: pt(c.0, c.1))
-        path.closeSubpath()
-        return path
-    }
-
-    static func hex(_ value: UInt32) -> Color {
-        Color(red: Double((value >> 16) & 0xff) / 255,
-              green: Double((value >> 8) & 0xff) / 255,
-              blue: Double(value & 0xff) / 255)
-    }
-}
-```
-
 ### `build-app.sh`
 
 ```bash
@@ -2988,15 +2126,13 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2</string>
+    <string>0.3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
-    <key>NSDesktopFolderUsageDescription</key>
-    <string>Reads the screenshots and screen recordings on your Desktop to show them at the top of your screen.</string>
 </dict>
 </plist>
 PLIST

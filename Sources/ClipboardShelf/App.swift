@@ -17,21 +17,17 @@ struct ClipboardShelfApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private var panel: NSPanel!
     private var statusItem: NSStatusItem!
-    private let store = LineStore()
     private let clips = ClipStore()
     private let hotKeys = HotKeyCenter(shortcut: .load())
-    private lazy var popup = ClipboardPopup(store: clips)
+    private lazy var popup = ClipboardPopup(store: clips, hotKeys: hotKeys)
     private var settingsWindow: NSWindow?
     private let menu = NSMenu()
     private let historyItem = NSMenuItem(title: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        makePanel()
         makeMenuBarButton()
-        store.start()
         clips.start()
         popup.onOpenSettings = { [weak self] in self?.showSettings() }
         hotKeys.onPress = { [weak self] in self?.popup.toggle() }
@@ -43,39 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    // A transparent, always-on-top window along the top of the screen. The line of screenshots is drawn inside it.
-    // It starts at the very top of the screen (covering the menu bar) so pictures can fly all the way off the screen.
-    private func makePanel() {
-        guard let screen = NSScreen.main else { return }
-        let area = screen.visibleFrame                          // the screen minus the menu bar and Dock
-        let menuBarHeight = screen.frame.maxY - area.maxY
-        let height: CGFloat = menuBarHeight + 240
-        panel = NSPanel(
-            contentRect: NSRect(x: area.minX, y: screen.frame.maxY - height, width: area.width, height: height),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered, defer: false)
-        panel.level = .statusBar                // above the menu bar, so flying pictures aren't hidden by it
-        panel.isOpaque = false
-        panel.backgroundColor = .clear          // transparent: clicks pass through empty areas (the menu bar still works)
-        panel.hasShadow = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary]  // on every desktop
-
-        let hosting = NSHostingView(rootView: LineView(store: store, topInset: menuBarHeight))
-        hosting.sizingOptions = []              // don't let SwiftUI resize the window
-        panel.contentView = hosting
-        store.hostView = hosting                // needed to drag files into other apps
-        panel.orderFrontRegardless()
-    }
-
-    // The 🧺 in the menu bar: click to show/hide, long-press (or right-click) for the menu
+    // The clipboard icon in the menu bar: click to open the clipboard under it, long-press (or right-click) for the menu
     private func makeMenuBarButton() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         guard let button = statusItem.button else { return }
-        button.title = "🧺"
+        button.image = NSImage(systemSymbolName: "list.clipboard", accessibilityDescription: "Clipboard Shelf")
 
         let press = PressView(frame: button.bounds)
         press.autoresizingMask = [.width, .height]
-        press.onClick = { [weak self] in self?.toggle() }
+        press.onClick = { [weak self] in self?.clickedMenuBarButton() }
         press.onLongPress = { [weak self] in self?.showMenu() }
         button.addSubview(press)
 
@@ -91,8 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
-    private func toggle() {
-        if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+    private func clickedMenuBarButton() {
+        // Clicking the icon closes an open clipboard (it loses the keyboard first), so don't reopen it right away
+        guard !popup.isVisible, !popup.justClosed else {
+            popup.hide()
+            return
+        }
+        guard let button = statusItem.button, let window = button.window else { return popup.show() }
+        popup.show(below: window.convertToScreen(button.convert(button.bounds, to: nil)))
     }
 
     private func showMenu() {
@@ -139,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-// A transparent view over the 🧺 that tells a click from a long press
+// A transparent view over the menu bar icon that tells a click from a long press
 final class PressView: NSView {
     var onClick: () -> Void = {}
     var onLongPress: () -> Void = {}

@@ -5,7 +5,8 @@ import Carbon.HIToolbox
 //
 // Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
 // Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
-// The same event tap also switches the input source when you press ⌘⇧ together and let go.
+// The same event tap also switches the input source when you press ⌘⇧ together and let go, and sends
+// scrolling to the clipboard popup while it's open, wherever the pointer is.
 
 /// One key plus modifier keys (fn, ⌃, ⌥, ⇧, ⌘).
 struct Shortcut: Codable, Equatable, Sendable {
@@ -112,6 +113,8 @@ final class HotKeyState: @unchecked Sendable {
     var onPress: (@MainActor () -> Void)?
     var onInputSwitch: (@MainActor () -> Void)? = { InputSwitcher.switchToNext() }
     var switchInput = false
+    var scrollFrame: CGRect?                       // the open clipboard popup, in event coordinates
+    var onForeignScroll: ((CGEvent) -> Void)?      // gets scrolling done outside it
     private var chordArmed = false
     private var chordStart: TimeInterval = 0
 
@@ -157,6 +160,11 @@ private func keyTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ eve
     case .flagsChanged:
         if state.switchInput { state.modifiersChanged(event.flags) }
         return pass
+    case .scrollWheel:
+        // While the clipboard is open, scrolling elsewhere scrolls the clipboard instead of the window behind it
+        guard let frame = state.scrollFrame, let forward = state.onForeignScroll, !frame.contains(event.location) else { return pass }
+        forward(event)
+        return nil
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
         state.cancelChord()
         return pass
@@ -234,11 +242,7 @@ final class HotKeyCenter: ObservableObject {
     @discardableResult
     private func start() -> Bool {
         let registered = shortcut.usesFn || registerHotKey()
-        // The key listener is needed for fn shortcuts and for switching input with ⌘⇧
-        guard shortcut.usesFn || state.switchInput else {
-            waitingForPermission = false
-            return registered
-        }
+        // The key listener is needed for fn shortcuts, ⌘⇧ input switching and scrolling the clipboard
         if startTap() {
             waitingForPermission = false
             return registered
@@ -264,7 +268,7 @@ final class HotKeyCenter: ObservableObject {
 
     private func startTap() -> Bool {
         guard state.tap == nil else { return true }
-        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
@@ -305,6 +309,12 @@ final class HotKeyCenter: ObservableObject {
             state.tap = nil
             tapSource = nil
         }
+    }
+
+    /// While the clipboard popup is open, scrolling outside `frame` goes to `handler`. Pass nil to stop.
+    func redirectScrolling(to frame: CGRect?, handler: ((CGEvent) -> Void)?) {
+        state.scrollFrame = frame
+        state.onForeignScroll = handler
     }
 
     // MARK: Recording a new shortcut in Settings

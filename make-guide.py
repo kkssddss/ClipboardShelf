@@ -9,10 +9,6 @@ files = [
     ("Sources/ClipboardShelf/HotKey.swift", "swift"),
     ("Sources/ClipboardShelf/InputSwitcher.swift", "swift"),
     ("Sources/ClipboardShelf/SettingsView.swift", "swift"),
-    ("Sources/ClipboardShelf/LineStore.swift", "swift"),
-    ("Sources/ClipboardShelf/LineView.swift", "swift"),
-    ("Sources/ClipboardShelf/Rope.swift", "swift"),
-    ("Sources/ClipboardShelf/Animals.swift", "swift"),
     ("build-app.sh", "bash"),
     ("make-signing-cert.sh", "bash"),
     (".gitignore", "text"),
@@ -65,7 +61,8 @@ This file has **all the source code and every step** you need to make Clipboard 
 
 - Press **⌃V** (Control + V) and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
 - It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
-- It's made of liquid glass, in the same style as GlassDock's Control Center: a stack of frosted glass tiles with a bright rim, white text, round glass buttons and pill buttons. On macOS 26 it uses Apple's own Liquid Glass; older macOS versions get frosted glass.
+- It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
+- While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.
@@ -76,17 +73,9 @@ This file has **all the source code and every step** you need to make Clipboard 
 - macOS can't do this on its own, because its shortcuts always need another key. Chinese, Japanese and Korean input methods switch properly too (a known macOS bug is worked around).
 - You can turn it off in Settings. If the 🌐 / fn key also switches input sources, set System Settings › Keyboard › "Press 🌐 key to" to **Do Nothing**.
 
-**Screenshots at the top of the screen**
-
-- A naturally sagging line across the top of the screen holds your **20 latest screenshots and screen recordings**, newest on the left.
-- **Screenshots saved as files** are read from your screenshot folder (the Desktop by default).
-- **Screenshots copied only to the clipboard and never saved** (for example with ⌃⇧⌘4, or from WeChat's screenshot tool) are saved automatically to a "Clipboard Shelf" folder in Pictures and hung on the line too.
-- **Click** a picture to open it. **Pull it up and let go** to delete it: the file moves to the Trash, and the picture flips twice and blows away in the wind. **Drag it down** to drop the file into WeChat, Word, or any other app. Right-click for Open, Show in Finder, and Move to Trash.
-- Two sheep, a pig, a cow, and a rooster walk back and forth on the line and stop to graze now and then. You can't click them.
-
 **Menu bar**
 
-- A 🧺 sits in the menu bar. **Click** it to show or hide the line of screenshots. **Long-press** (or right-click) it for Clipboard History, Settings, Open at Login and Quit.
+- A clipboard icon sits in the menu bar. **Click** it to open the clipboard. **Long-press** (or right-click) it for Clipboard History, Settings, Open at Login and Quit.
 
 ## What you need
 
@@ -118,7 +107,7 @@ mkdir -p ~/code/ClipboardShelf/Sources/ClipboardShelf && cd ~/code/ClipboardShel
 
 **2. Create each file named in "Source code" below, and paste its contents in exactly as shown**
 
-There are 14 files. Each path is relative to `~/code/ClipboardShelf`:
+There are 10 files. Each path is relative to `~/code/ClipboardShelf`:
 
 """
 for path, _ in files:
@@ -135,8 +124,7 @@ The first build takes about 1 minute.
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.) 
-- If a window asks whether the app can access your Desktop folder, click **Allow**. Otherwise it can't find your screenshots.
+- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.)
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
 - **Optional, so Accessibility stays on after rebuilding:** run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh` again. It makes a signing certificate that only lives on this Mac; macOS asks for your login password once, to trust it for signing code. Without it, every new build counts as a new app for macOS, and you have to turn Clipboard Shelf off and on again under Accessibility.
 - **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again.

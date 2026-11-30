@@ -3,8 +3,8 @@ import Carbon.HIToolbox
 import SwiftUI
 
 // The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with ⌃V.
-// It's made of liquid glass in the style of GlassDock's Control Center: a stack of frosted glass tiles
-// with a bright rim lit from the top left, white text, round glass buttons and pill buttons.
+// It's drawn in the "neumorphic" soft style: everything is the same light gray, cards rise gently out of it
+// (a white glow on the top left, a soft gray-blue shadow on the bottom right), and the selected card is pressed in.
 
 final class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -14,7 +14,6 @@ final class PopupPanel: NSPanel {
 @MainActor
 final class PopupModel: ObservableObject {
     @Published var selectedID: UUID?
-    @Published var hoveredID: UUID?
     @Published var openCount = 0
 
     func selection(in entries: [ClipEntry]) -> ClipEntry? {
@@ -30,34 +29,41 @@ final class PopupModel: ObservableObject {
 
 @MainActor
 final class ClipboardPopup: NSObject, NSWindowDelegate {
-    static let size = NSSize(width: 412, height: 600)
+    /// The window is a little bigger than the card, so the card's shadow fits around it.
+    static let size = NSSize(width: 448, height: 640)
+    static let margin: CGFloat = 24
 
     let store: ClipStore
+    let hotKeys: HotKeyCenter
     let model = PopupModel()
     var onOpenSettings: @MainActor () -> Void = {}
     private let panel: PopupPanel
+    private let hosting: NSHostingView<ClipboardBoard>
     private var keyMonitor: Any?
+    private var lastHidden = Date.distantPast
+    private weak var cachedScrollView: NSScrollView?
 
-    init(store: ClipStore) {
+    init(store: ClipStore, hotKeys: HotKeyCenter) {
         self.store = store
+        self.hotKeys = hotKeys
         panel = PopupPanel(contentRect: NSRect(origin: .zero, size: Self.size),
                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        hosting = NSHostingView(rootView: ClipboardBoard(store: store, model: model, onChoose: { _, _ in }, onSettings: {}))
         super.init()
-        panel.level = .popUpMenu                 // above the line of screenshots at the top of the screen
+        hosting.rootView = ClipboardBoard(
+            store: store, model: model,
+            onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
+            onSettings: { [weak self] in self?.openSettings() })
+        panel.level = .popUpMenu
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = false                  // the board draws its own shadow
+        panel.hasShadow = false                  // the card draws its own shadow
         panel.acceptsMouseMovedEvents = true
         panel.delegate = self
-        panel.appearance = NSAppearance(named: .darkAqua)   // dark glass with white text, like GlassDock
-        let board = ClipboardBoard(
-            store: store, model: model,
-            onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
-            onSettings: { [weak self] in self?.openSettings() })
-        let hosting = NSHostingView(rootView: board)
+        panel.appearance = NSAppearance(named: .aqua)
         hosting.frame = NSRect(origin: .zero, size: Self.size)
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -65,15 +71,18 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel.isVisible }
 
+    /// Closed a moment ago (clicking the menu bar icon closes it before the click arrives).
+    var justClosed: Bool { Date().timeIntervalSince(lastHidden) < 0.35 }
+
     func toggle() {
         if isVisible { hide() } else { show() }
     }
 
-    func show() {
+    /// Opens next to the text cursor, or under `anchor` (the menu bar icon) when given.
+    func show(below anchor: NSRect? = nil) {
         model.selectedID = nil
-        model.hoveredID = nil
         model.openCount += 1
-        panel.setFrameOrigin(origin())
+        panel.setFrameOrigin(anchor.map(origin(below:)) ?? origin())
         panel.makeKeyAndOrderFront(nil)
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -82,11 +91,18 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
                 return nil
             }
         }
+        // Scrolling anywhere on the screen scrolls the clipboard while it's open
+        hotKeys.redirectScrolling(to: cardFrameForEvents()) { event in
+            nonisolated(unsafe) let event = event
+            MainActor.assumeIsolated { [weak self] in self?.scroll(with: event) }
+        }
     }
 
     func hide() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        hotKeys.redirectScrolling(to: nil, handler: nil)
+        if panel.isVisible { lastHidden = Date() }
         panel.orderOut(nil)
     }
 
@@ -94,19 +110,56 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         hide()
     }
 
-    /// Opens next to the text cursor, like on Windows, or next to the mouse when there's no text cursor.
+    // MARK: Where it opens
+
     private func origin() -> NSPoint {
-        let size = Self.size
         let anchor = Caret.rect() ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
-        let screen = NSScreen.screens.first { $0.frame.contains(anchor.origin) } ?? NSScreen.main ?? NSScreen.screens[0]
-        let area = screen.visibleFrame
-        var x = anchor.minX - 30
-        var y = anchor.minY - size.height + 6        // just below the cursor
-        if y < area.minY { y = anchor.maxY - 6 }     // no room below: just above it
-        x = min(max(x, area.minX), area.maxX - size.width)
-        y = min(max(y, area.minY), area.maxY - size.height)
+        let area = screen(containing: anchor.origin).visibleFrame
+        var x = anchor.minX - Self.margin - 24
+        var y = anchor.minY - Self.size.height + Self.margin - 6       // just below the cursor
+        if y < area.minY - Self.margin { y = anchor.maxY - Self.margin + 6 }   // no room below: just above it
+        x = min(max(x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin)
+        y = min(max(y, area.minY - Self.margin), area.maxY - Self.size.height + Self.margin)
         return NSPoint(x: x, y: y)
     }
+
+    private func origin(below anchor: NSRect) -> NSPoint {
+        let area = screen(containing: anchor.origin).visibleFrame
+        var x = anchor.midX - Self.size.width / 2
+        x = min(max(x, area.minX - Self.margin), area.maxX - Self.size.width + Self.margin)
+        return NSPoint(x: x, y: area.maxY - Self.size.height + Self.margin - 6)
+    }
+
+    private func screen(containing point: NSPoint) -> NSScreen {
+        NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    // MARK: Scrolling
+
+    /// The card's area in the coordinates keyboard and mouse events use (top-left origin).
+    private func cardFrameForEvents() -> CGRect {
+        let card = panel.frame.insetBy(dx: Self.margin, dy: Self.margin)
+        let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+        return CGRect(x: card.minX, y: mainHeight - card.maxY, width: card.width, height: card.height)
+    }
+
+    private func scroll(with cgEvent: CGEvent) {
+        guard let event = NSEvent(cgEvent: cgEvent), let scrollView = listScrollView() else { return }
+        scrollView.scrollWheel(with: event)
+    }
+
+    private func listScrollView() -> NSScrollView? {
+        if let cachedScrollView, cachedScrollView.window != nil { return cachedScrollView }
+        func find(_ view: NSView) -> NSScrollView? {
+            if let scrollView = view as? NSScrollView { return scrollView }
+            for subview in view.subviews { if let found = find(subview) { return found } }
+            return nil
+        }
+        cachedScrollView = find(hosting)
+        return cachedScrollView
+    }
+
+    // MARK: Choosing and keys
 
     /// Puts the item back on the clipboard and, if that setting is on, pastes it into the app you're using.
     func choose(_ entry: ClipEntry, alternate: Bool) {
@@ -188,71 +241,71 @@ struct ClipboardBoard: View {
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
     let onSettings: @MainActor () -> Void
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
-    @State private var settingsHovered = false
 
     var body: some View {
         let entries = store.entries
         let selected = model.selection(in: entries)?.id
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             header
+                .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 6)
             if entries.isEmpty {
-                emptyTile
+                emptyState.padding(22)
                 Spacer(minLength: 0)
             } else {
                 list(entries, selected: selected)
             }
-            settingsTile
+            settingsBar
+                .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 20)
         }
-        .padding(16)
+        .background(PanelSurface())
+        .padding(ClipboardPopup.margin)
         .frame(width: ClipboardPopup.size.width, height: ClipboardPopup.size.height)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, .light)
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "list.clipboard").font(.system(size: 15, weight: .medium))
-            Text("Clipboard").font(.system(size: 13.5, weight: .semibold))
+        HStack(spacing: 12) {
+            Image(systemName: "list.clipboard")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Neu.ink)
+                .frame(width: 38, height: 38)
+                .background(Circle().neuPressed())
+            Text("Clipboard")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(Neu.ink)
             if store.paused {
                 Text("Paused")
-                    .font(.system(size: 11, weight: .semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Capsule().fill(Ink.orange.opacity(0.85)))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(Neu.ink)
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Capsule().fill(Neu.accent))
             }
             Spacer()
             let canClear = store.entries.contains { !$0.pinned }
             Button("Clear all") { store.clearHistory() }
-                .buttonStyle(PillButtonStyle())
+                .buttonStyle(NeuPillButtonStyle())
                 .disabled(!canClear)
-                .opacity(canClear ? 1 : 0.45)
+                .opacity(canClear ? 1 : 0.5)
         }
-        .foregroundStyle(Ink.primary)
-        .textShadow()
-        .padding(.leading, 18).padding(.trailing, 10)
-        .frame(height: 48)
-        .glassTile(radius: 24)
     }
 
     private func list(_ entries: [ClipEntry], selected: UUID?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 18) {
                     ForEach(entries) { entry in
                         ClipTile(store: store, entry: entry, selected: entry.id == selected,
-                                 hovered: entry.id == model.hoveredID, pasteAutomatically: pasteAutomatically,
-                                 onChoose: onChoose)
+                                 pasteAutomatically: pasteAutomatically, onChoose: onChoose)
                             .id(entry.id)
-                            .onHover { inside in
-                                if inside {
-                                    model.hoveredID = entry.id
-                                } else if model.hoveredID == entry.id {
-                                    model.hoveredID = nil
-                                }
-                            }
-                            .onTapGesture { onChoose(entry, false) }
                     }
                 }
+                .padding(.horizontal, 22).padding(.vertical, 16)
             }
             .scrollIndicators(.never)
+            .mask(
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.03),
+                                       .init(color: .black, location: 0.97), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom))
             .onChange(of: model.selectedID) { _, id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
@@ -263,39 +316,37 @@ struct ClipboardBoard: View {
         }
     }
 
-    private var emptyTile: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "doc.on.clipboard").font(.system(size: 26)).foregroundStyle(Ink.secondary)
-            Text("Nothing copied yet").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.primary)
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.on.clipboard").font(.system(size: 28, weight: .medium)).foregroundStyle(Neu.soft)
+            Text("Nothing copied yet").font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(Neu.ink)
             Text("Copy some text, a picture, a link or a file, and it shows up here.")
-                .font(.system(size: 12)).foregroundStyle(Ink.secondary).multilineTextAlignment(.center)
+                .font(.system(size: 12)).foregroundStyle(Neu.soft).multilineTextAlignment(.center)
         }
-        .textShadow()
-        .padding(.horizontal, 28).padding(.vertical, 30)
+        .padding(.horizontal, 26).padding(.vertical, 34)
         .frame(maxWidth: .infinity)
-        .glassTile()
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).neuPressed())
     }
 
-    /// Like "GlassDock settings" at the bottom of GlassDock's Control Center.
-    private var settingsTile: some View {
+    private var settingsBar: some View {
         Button { onSettings() } label: {
             HStack(spacing: 10) {
-                Image(systemName: "switch.2").font(.system(size: 15, weight: .medium))
-                Text("Clipboard Shelf settings").font(.system(size: 13, weight: .semibold))
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().neuPressed(depth: 0.7))
+                Text("Settings").font(.system(size: 13, weight: .semibold, design: .rounded))
                 Spacer()
-                Text(pasteAutomatically ? "↩ Paste   ⌘P Pin" : "↩ Copy   ⌘P Pin")
-                    .font(.system(size: 11)).foregroundStyle(Ink.dim)
+                Text(pasteAutomatically ? "↩ Paste   ⌘P Pin   ⌫ Delete" : "↩ Copy   ⌘P Pin   ⌫ Delete")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Neu.soft)
                     .lineLimit(1).fixedSize()
             }
-            .foregroundStyle(Ink.primary)
-            .textShadow()
-            .padding(.horizontal, 18)
-            .frame(height: 44)
-            .contentShape(Rectangle())
+            .foregroundStyle(Neu.ink)
+            .padding(.leading, 8).padding(.trailing, 16)
+            .frame(height: 46)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .glassTile(radius: 22, wash: settingsHovered ? 0.12 : 0)
-        .onHover { settingsHovered = $0 }
+        .buttonStyle(NeuSurfaceButtonStyle(radius: 23))
     }
 }
 
@@ -305,31 +356,41 @@ struct ClipTile: View {
     let store: ClipStore
     let entry: ClipEntry
     let selected: Bool
-    let hovered: Bool
     let pasteAutomatically: Bool
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
+    @State private var hovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text(entry.kind.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.secondary)
+                if selected {
+                    Capsule().fill(Neu.accent).frame(width: 14, height: 4)
+                }
+                Text(entry.kind.label.uppercased())
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundStyle(Neu.soft)
                 if entry.pinned {
-                    Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.orange)
+                    Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Neu.accent)
                 }
             }
             content
             meta
         }
-        .textShadow()
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 11)
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassTile(radius: 22, wash: selected ? 0.2 : hovered ? 0.12 : 0, rim: selected ? 1.7 : 1)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .neuSurface(pressed: selected, depth: hovered ? 1.3 : 1))
         .overlay(alignment: .topTrailing) {
-            if hovered || selected { controls.padding(9) }
+            if hovered || selected { controls.padding(10) }
         }
-        .animation(.easeOut(duration: 0.12), value: hovered)
-        .contentShape(Rectangle())
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onHover { hovered = $0 }
+        .onTapGesture { onChoose(entry, false) }
         .contextMenu { menuItems }
+        .animation(.easeOut(duration: 0.15), value: hovered)
+        .animation(.easeOut(duration: 0.15), value: selected)
     }
 
     @ViewBuilder private var content: some View {
@@ -339,52 +400,62 @@ struct ClipTile: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .frame(maxWidth: .infinity, maxHeight: 150)
+                    .padding(7)
+                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).neuPressed(depth: 0.8))
             } else {
-                Text(entry.title).font(.system(size: 12.5)).foregroundStyle(Ink.primary)
+                Text(entry.title).font(.system(size: 13)).foregroundStyle(Neu.ink)
             }
         case .file:
-            HStack(spacing: 10) {
-                if let url = store.fileURLs(for: entry).first {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 34, height: 34)
-                }
+            HStack(spacing: 12) {
+                Image(nsImage: store.fileIcon(for: entry))
+                    .resizable().frame(width: 26, height: 26)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().neuPressed(depth: 0.8))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Ink.primary).lineLimit(2)
-                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Ink.secondary).lineLimit(1)
+                    Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink).lineLimit(2)
+                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft).lineLimit(1)
                 }
             }
         case .color:
             HStack(spacing: 12) {
                 Circle()
                     .fill(Color(nsColor: store.color(for: entry) ?? .gray))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 1.5))
                     .frame(width: 34, height: 34)
+                    .padding(4)
+                    .background(Circle().neuSurface(pressed: false, depth: 0.6))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Ink.primary)
-                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Ink.secondary)
+                    Text(entry.title).font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(Neu.ink)
+                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft)
                 }
             }
         case .link:
-            HStack(spacing: 11) {
-                GlassCircle(systemImage: "globe", size: 34)
+            HStack(spacing: 12) {
+                Image(systemName: "globe")
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(Neu.ink)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().neuPressed(depth: 0.8))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.detail).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Ink.primary)
-                    Text(entry.title).font(.system(size: 11.5)).foregroundStyle(Ink.secondary).lineLimit(2)
+                    Text(entry.detail).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink)
+                    Text(entry.title).font(.system(size: 11.5)).foregroundStyle(Neu.soft).lineLimit(2)
                 }
             }
         case .other:
-            HStack(spacing: 11) {
-                GlassCircle(systemImage: "shippingbox", size: 34)
-                Text(entry.title).font(.system(size: 12.5)).foregroundStyle(Ink.primary).lineLimit(2)
+            HStack(spacing: 12) {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 16, weight: .medium)).foregroundStyle(Neu.ink)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().neuPressed(depth: 0.8))
+                Text(entry.title).font(.system(size: 13)).foregroundStyle(Neu.ink).lineLimit(2)
             }
         case .text, .richText:
             Text(entry.title)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Ink.primary)
+                .font(.system(size: 13))
+                .foregroundStyle(Neu.ink)
                 .lineLimit(4)
-                .lineSpacing(1.5)
+                .lineSpacing(2)
+                .padding(.trailing, hovered || selected ? 64 : 0)
         }
     }
 
@@ -396,20 +467,25 @@ struct ClipTile: View {
             Text([entry.appName, timeAgo(entry.date)].compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
         }
         .font(.system(size: 11))
-        .foregroundStyle(Ink.secondary)
+        .foregroundStyle(Neu.soft)
     }
 
     private var controls: some View {
-        HStack(spacing: 6) {
-            Button { store.togglePin(entry) } label: { Image(systemName: entry.pinned ? "pin.slash" : "pin") }
-                .buttonStyle(RoundGlassButtonStyle())
-                .help(entry.pinned ? "Unpin" : "Pin")
-            Menu { menuItems } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
-                .background(RoundGlassBackground(pressed: false))
-                .help("More")
+        HStack(spacing: 8) {
+            Button { store.togglePin(entry) } label: {
+                Image(systemName: entry.pinned ? "pin.slash.fill" : "pin.fill")
+                    .foregroundStyle(entry.pinned ? Neu.accent : Neu.ink)
+            }
+            .buttonStyle(NeuCircleButtonStyle())
+            .help(entry.pinned ? "Unpin" : "Pin")
+            Menu { menuItems } label: {
+                Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).foregroundStyle(Neu.ink)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28, height: 28)
+            .background(Circle().neuSurface(pressed: false, depth: 0.5))
+            .help("More")
         }
     }
 
@@ -437,16 +513,16 @@ func timeAgo(_ date: Date) -> String {
     return date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))
 }
 
-// MARK: - Liquid glass (GlassDock's look)
+// MARK: - Neumorphic look
 
-/// GlassDock's text colors: white, with softer whites for labels, hints and fills.
-enum Ink {
-    static let primary = Color.white
-    static let secondary = Color.white.opacity(0.72)
-    static let dim = Color.white.opacity(0.42)
-    static let fill = Color.white.opacity(0.16)
-    static let hover = Color.white.opacity(0.26)
-    static let orange = Color(red: 1, green: 0.62, blue: 0.04)
+/// The colors of the soft style: one light gray for everything, white light from the top left,
+/// a gray-blue shadow to the bottom right, dark gray text and a warm yellow accent.
+enum Neu {
+    static let base = Color(hex: 0xE6E9EF)
+    static let shade = Color(hex: 0xA6ABBD)
+    static let ink = Color(hex: 0x3C4252)
+    static let soft = Color(hex: 0x8A90A2)
+    static let accent = Color(hex: 0xF2B93B)
 }
 
 extension Color {
@@ -456,113 +532,64 @@ extension Color {
     }
 }
 
-@MainActor
-enum GlassLook {
-    /// For pictures of the popup made off screen, where real glass has nothing behind it to show.
-    static var previewFill: Color?
-}
-
-extension View {
-    /// A tile of frosted glass with a bright rim, lit from the top left.
-    func glassTile(radius: CGFloat = 26, wash: Double = 0, rim: Double = 1) -> some View {
-        modifier(GlassTile(radius: radius, wash: wash, rim: rim))
-    }
-
-    /// A faint shadow under white text, so it reads on any glass.
-    func textShadow() -> some View {
-        shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 0.5)
-    }
-}
-
-struct GlassTile: ViewModifier {
-    let radius: CGFloat
-    let wash: Double          // white over the glass: hover and selection
-    let rim: Double           // rim brightness
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let washed = content.background(shape.fill(Color.white.opacity(wash)))
-        Group {
-            if let fill = GlassLook.previewFill {
-                washed.background(shape.fill(fill)).shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-            } else if #available(macOS 26.0, *) {
-                washed.glassEffect(.regular, in: shape)
-            } else {
-                washed
-                    .background(FrostedGlass().clipShape(shape))
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-            }
+extension Shape {
+    /// Raised out of the background, or pressed into it.
+    @ViewBuilder func neuSurface(pressed: Bool, depth: CGFloat = 1) -> some View {
+        if pressed {
+            neuPressed(depth: depth)
+        } else {
+            fill(Neu.base)
+                .shadow(color: Neu.shade.opacity(0.75), radius: 8 * depth, x: 6 * depth, y: 6 * depth)
+                .shadow(color: .white, radius: 8 * depth, x: -6 * depth, y: -6 * depth)
         }
-        .overlay(shape.strokeBorder(Self.rimGradient(rim), lineWidth: 1).allowsHitTesting(false))
     }
 
-    /// A bright line on the side facing the light (top left), a weaker one on the far side.
-    static func rimGradient(_ strength: Double) -> LinearGradient {
-        LinearGradient(
-            stops: [.init(color: .white.opacity(min(1, 0.62 * strength)), location: 0),
-                    .init(color: .white.opacity(0.16 * strength), location: 0.4),
-                    .init(color: .white.opacity(0.08 * strength), location: 0.7),
-                    .init(color: .white.opacity(min(1, 0.3 * strength)), location: 1)],
-            startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// A well pressed into the background: shadow inside on the top left, light inside on the bottom right.
+    func neuPressed(depth: CGFloat = 1) -> some View {
+        fill(Neu.base
+            .shadow(.inner(color: Neu.shade.opacity(0.8), radius: 4 * depth, x: 3 * depth, y: 3 * depth))
+            .shadow(.inner(color: .white, radius: 4 * depth, x: -3 * depth, y: -3 * depth)))
     }
 }
 
-/// Frosted glass for Macs before macOS 26, which don't have Liquid Glass.
-struct FrostedGlass: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
-
-/// A round glass button, like GlassDock's mute buttons.
-struct RoundGlassBackground: View {
-    let pressed: Bool
+/// The card everything sits on. It floats over the desktop, so it also casts an ordinary drop shadow.
+struct PanelSurface: View {
     var body: some View {
-        Circle()
-            .fill(pressed ? Ink.hover : Ink.fill)
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        shape
+            .fill(Neu.base)
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white, .white.opacity(0)], startPoint: .top, endPoint: .center),
+                                        lineWidth: 1))
+            .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
     }
 }
 
-struct RoundGlassButtonStyle: ButtonStyle {
+/// A raised surface that presses in while you click it.
+struct NeuSurfaceButtonStyle: ButtonStyle {
+    var radius: CGFloat
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(Ink.primary)
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .neuSurface(pressed: configuration.isPressed, depth: 0.7))
+    }
+}
+
+struct NeuPillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(Neu.ink)
+            .padding(.horizontal, 15)
+            .frame(height: 32)
+            .background(Capsule().neuSurface(pressed: configuration.isPressed, depth: 0.55))
+    }
+}
+
+struct NeuCircleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .bold))
             .frame(width: 28, height: 28)
-            .background(RoundGlassBackground(pressed: configuration.isPressed))
-    }
-}
-
-struct GlassCircle: View {
-    let systemImage: String
-    let size: CGFloat
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(size: size * 0.45, weight: .medium))
-            .foregroundStyle(Ink.primary)
-            .frame(width: size, height: size)
-            .background(RoundGlassBackground(pressed: false))
-    }
-}
-
-/// A pill button, like GlassDock's device pickers.
-struct PillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Ink.primary)
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .background(
-                Capsule()
-                    .fill(configuration.isPressed ? Ink.hover : Ink.fill)
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 1)))
+            .background(Circle().neuSurface(pressed: configuration.isPressed, depth: 0.5))
     }
 }
