@@ -822,22 +822,13 @@ struct NeuSurfaceButtonStyle: ButtonStyle {
 }
 
 struct NeuPillButtonStyle: ButtonStyle {
-    /// Pressed in and yellow, for a button that's waiting for you (like recording a shortcut).
-    var active = false
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold, design: .rounded))
             .foregroundStyle(Neu.ink)
             .padding(.horizontal, 15)
             .frame(height: 32)
-            .background {
-                if active {
-                    Capsule().fill(Neu.accent.shadow(.inner(color: .black.opacity(0.2), radius: 3, x: 2, y: 2)))
-                } else {
-                    Capsule().neuSurface(pressed: configuration.isPressed, depth: 0.55)
-                }
-            }
+            .background(Capsule().neuSurface(pressed: configuration.isPressed, depth: 0.55))
     }
 }
 
