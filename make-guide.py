@@ -63,7 +63,7 @@ This file has **all the source code and every step** you need to make Clipboard 
 
 - Press **fn V** and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
 - It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
-- It looks like a real clipboard: a pressed-wood board with a steel clip. Text sits on paper notes, pictures are photo prints, files are manila folders and colors are paint chips.
+- It's made of liquid glass, in the same style as GlassDock's Control Center: a stack of frosted glass tiles with a bright rim, white text, round glass buttons and pill buttons. On macOS 26 it uses Apple's own Liquid Glass; older macOS versions get frosted glass.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
 - You can change the shortcut, the number of items and the paste behavior in **Settings**.

@@ -55,5 +55,7 @@ pkill -x Clothesline 2>/dev/null || true
 rm -rf "$DEST/Clothesline.app"
 rm -rf "$DEST/Clipboard Shelf.app"
 cp -R "$APP" "$DEST/"
-open "$DEST/Clipboard Shelf.app"
+# Right after quitting, macOS sometimes refuses to open it; wait a moment and try again
+sleep 1
+open "$DEST/Clipboard Shelf.app" || { sleep 2; open "$DEST/Clipboard Shelf.app"; }
 echo "Done. Installed $DEST/Clipboard Shelf.app and opened it."

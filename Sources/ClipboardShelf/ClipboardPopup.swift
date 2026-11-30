@@ -3,8 +3,8 @@ import Carbon.HIToolbox
 import SwiftUI
 
 // The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with fn V.
-// It looks like a real clipboard: a hardboard with a metal clip, holding paper notes for text,
-// photo prints for pictures, manila folders for files and paint chips for colors.
+// It's made of liquid glass in the style of GlassDock's Control Center: a stack of frosted glass tiles
+// with a bright rim lit from the top left, white text, round glass buttons and pill buttons.
 
 final class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -30,7 +30,7 @@ final class PopupModel: ObservableObject {
 
 @MainActor
 final class ClipboardPopup: NSObject, NSWindowDelegate {
-    static let size = NSSize(width: 380, height: 540)
+    static let size = NSSize(width: 412, height: 600)
 
     let store: ClipStore
     let model = PopupModel()
@@ -52,6 +52,7 @@ final class ClipboardPopup: NSObject, NSWindowDelegate {
         panel.hasShadow = false                  // the board draws its own shadow
         panel.acceptsMouseMovedEvents = true
         panel.delegate = self
+        panel.appearance = NSAppearance(named: .darkAqua)   // dark glass with white text, like GlassDock
         let board = ClipboardBoard(
             store: store, model: model,
             onChoose: { [weak self] entry, alternate in self?.choose(entry, alternate: alternate) },
@@ -179,7 +180,7 @@ enum Caret {
     }
 }
 
-// MARK: - The board
+// MARK: - The popup
 
 struct ClipboardBoard: View {
     @ObservedObject var store: ClipStore
@@ -187,61 +188,56 @@ struct ClipboardBoard: View {
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
     let onSettings: @MainActor () -> Void
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
+    @State private var settingsHovered = false
 
     var body: some View {
         let entries = store.entries
         let selected = model.selection(in: entries)?.id
-        ZStack(alignment: .top) {
-            Hardboard()
-                .padding(.top, 18).padding(.horizontal, 10).padding(.bottom, 20)
-            VStack(spacing: 0) {
-                header
-                    .padding(.top, 66).padding(.horizontal, 28).padding(.bottom, 6)
-                if entries.isEmpty {
-                    StickyNote().padding(.top, 34)
-                    Spacer(minLength: 0)
-                } else {
-                    list(entries, selected: selected)
-                }
-                footer
-                    .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 34)
+        VStack(spacing: 12) {
+            header
+            if entries.isEmpty {
+                emptyTile
+                Spacer(minLength: 0)
+            } else {
+                list(entries, selected: selected)
             }
-            MetalClip().padding(.top, 2)
+            settingsTile
         }
+        .padding(16)
         .frame(width: ClipboardPopup.size.width, height: ClipboardPopup.size.height)
+        .environment(\.colorScheme, .dark)
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text("Clipboard")
-                .font(.system(size: 18, weight: .bold, design: .serif))
-                .engraved()
+        HStack(spacing: 10) {
+            Image(systemName: "list.clipboard").font(.system(size: 15, weight: .medium))
+            Text("Clipboard").font(.system(size: 13.5, weight: .semibold))
             if store.paused {
                 Text("Paused")
-                    .font(.system(size: 10, weight: .heavy))
-                    .foregroundStyle(Color(hex: 0xB3261E))
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color(hex: 0xB3261E), lineWidth: 1.2))
-                    .rotationEffect(.degrees(-4))
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Capsule().fill(Ink.orange.opacity(0.85)))
             }
             Spacer()
             let canClear = store.entries.contains { !$0.pinned }
             Button("Clear all") { store.clearHistory() }
-                .buttonStyle(PaperButtonStyle())
+                .buttonStyle(PillButtonStyle())
                 .disabled(!canClear)
-                .opacity(canClear ? 1 : 0.55)
-            Button { onSettings() } label: { Image(systemName: "gearshape.fill") }
-                .buttonStyle(MetalButtonStyle())
-                .help("Settings")
+                .opacity(canClear ? 1 : 0.45)
         }
+        .foregroundStyle(Ink.primary)
+        .textShadow()
+        .padding(.leading, 18).padding(.trailing, 10)
+        .frame(height: 48)
+        .glassTile(radius: 24)
     }
 
     private func list(_ entries: [ClipEntry], selected: UUID?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 14) {
+                LazyVStack(spacing: 12) {
                     ForEach(entries) { entry in
-                        ClipCard(store: store, entry: entry, selected: entry.id == selected,
+                        ClipTile(store: store, entry: entry, selected: entry.id == selected,
                                  hovered: entry.id == model.hoveredID, pasteAutomatically: pasteAutomatically,
                                  onChoose: onChoose)
                             .id(entry.id)
@@ -255,13 +251,8 @@ struct ClipboardBoard: View {
                             .onTapGesture { onChoose(entry, false) }
                     }
                 }
-                .padding(.horizontal, 28).padding(.vertical, 12)
             }
             .scrollIndicators(.never)
-            .mask(
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.025),
-                                       .init(color: .black, location: 0.975), .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom))
             .onChange(of: model.selectedID) { _, id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
@@ -272,29 +263,45 @@ struct ClipboardBoard: View {
         }
     }
 
-    private var footer: some View {
-        HStack(spacing: 12) {
-            hint("↩", pasteAutomatically ? "Paste" : "Copy")
-            hint("⌘↩", pasteAutomatically ? "Copy only" : "Paste")
-            hint("⌘P", "Pin")
-            hint("⌫", "Delete")
-            Spacer(minLength: 0)
+    private var emptyTile: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "doc.on.clipboard").font(.system(size: 26)).foregroundStyle(Ink.secondary)
+            Text("Nothing copied yet").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.primary)
+            Text("Copy some text, a picture, a link or a file, and it shows up here.")
+                .font(.system(size: 12)).foregroundStyle(Ink.secondary).multilineTextAlignment(.center)
         }
-        .font(.system(size: 10.5, weight: .semibold))
-        .engraved()
+        .textShadow()
+        .padding(.horizontal, 28).padding(.vertical, 30)
+        .frame(maxWidth: .infinity)
+        .glassTile()
     }
 
-    private func hint(_ keys: String, _ label: String) -> some View {
-        HStack(spacing: 3) {
-            Text(keys).fontWeight(.heavy)
-            Text(label)
+    /// Like "GlassDock settings" at the bottom of GlassDock's Control Center.
+    private var settingsTile: some View {
+        Button { onSettings() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "switch.2").font(.system(size: 15, weight: .medium))
+                Text("Clipboard Shelf settings").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text(pasteAutomatically ? "↩ Paste   ⌘P Pin" : "↩ Copy   ⌘P Pin")
+                    .font(.system(size: 11)).foregroundStyle(Ink.dim)
+                    .lineLimit(1).fixedSize()
+            }
+            .foregroundStyle(Ink.primary)
+            .textShadow()
+            .padding(.horizontal, 18)
+            .frame(height: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .glassTile(radius: 22, wash: settingsHovered ? 0.12 : 0)
+        .onHover { settingsHovered = $0 }
     }
 }
 
 // MARK: - One copied item
 
-struct ClipCard: View {
+struct ClipTile: View {
     let store: ClipStore
     let entry: ClipEntry
     let selected: Bool
@@ -302,34 +309,24 @@ struct ClipCard: View {
     let pasteAutomatically: Bool
     let onChoose: @MainActor (ClipEntry, Bool) -> Void
 
-    static let ink = Color(hex: 0x2B2722)
-    static let pencil = Color(hex: 0x7A7264)
-    static let linkBlue = Color(hex: 0x1F5FBF)
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Text(entry.kind.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.secondary)
+                if entry.pinned {
+                    Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.orange)
+                }
+            }
             content
             meta
         }
-        .padding(.horizontal, entry.kind == .image ? 8 : 12)
-        .padding(.top, entry.kind == .image ? 8 : 11)
-        .padding(.bottom, entry.kind == .image ? 7 : 10)
+        .textShadow()
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CardBackground(kind: entry.kind, lifted: hovered || selected))
-        .overlay {
-            if selected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color(hex: 0x2F7CF6), lineWidth: 2.5)
-                    .padding(-4)
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if entry.pinned { Pushpin().offset(x: -6, y: -8) }
-        }
+        .glassTile(radius: 22, wash: selected ? 0.2 : hovered ? 0.12 : 0, rim: selected ? 1.7 : 1)
         .overlay(alignment: .topTrailing) {
-            if hovered || selected { controls.padding(6) }
+            if hovered || selected { controls.padding(9) }
         }
-        .offset(y: hovered ? -1 : 0)
         .animation(.easeOut(duration: 0.12), value: hovered)
         .contentShape(Rectangle())
         .contextMenu { menuItems }
@@ -342,56 +339,52 @@ struct ClipCard: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
-                    .overlay(Rectangle().strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
-                    .frame(maxWidth: .infinity, maxHeight: 140)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
+                    .frame(maxWidth: .infinity, maxHeight: 150)
             } else {
-                Text(entry.title).foregroundStyle(Self.ink)
+                Text(entry.title).font(.system(size: 12.5)).foregroundStyle(Ink.primary)
             }
         case .file:
             HStack(spacing: 10) {
                 if let url = store.fileURLs(for: entry).first {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                        .resizable().frame(width: 34, height: 34)
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 34, height: 34)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(2)
-                    Text(entry.detail).font(.system(size: 10.5)).foregroundStyle(Self.pencil).lineLimit(1)
+                    Text(entry.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Ink.primary).lineLimit(2)
+                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Ink.secondary).lineLimit(1)
                 }
             }
-            .foregroundStyle(Self.ink)
         case .color:
-            VStack(alignment: .leading, spacing: 7) {
-                RoundedRectangle(cornerRadius: 2)
+            HStack(spacing: 12) {
+                Circle()
                     .fill(Color(nsColor: store.color(for: entry) ?? .gray))
-                    .frame(height: 44)
-                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(entry.title).font(.system(size: 13, weight: .bold, design: .monospaced))
-                    Text(entry.detail).font(.system(size: 10.5)).foregroundStyle(Self.pencil)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 1.5))
+                    .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Ink.primary)
+                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Ink.secondary)
                 }
-                .foregroundStyle(Self.ink)
             }
         case .link:
-            HStack(alignment: .top, spacing: 9) {
-                Image(systemName: "globe").font(.system(size: 16)).foregroundStyle(Self.linkBlue)
+            HStack(spacing: 11) {
+                GlassCircle(systemImage: "globe", size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.detail).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Self.ink)
-                    Text(entry.title).font(.system(size: 11.5)).underline().foregroundStyle(Self.linkBlue).lineLimit(2)
+                    Text(entry.detail).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Ink.primary)
+                    Text(entry.title).font(.system(size: 11.5)).foregroundStyle(Ink.secondary).lineLimit(2)
                 }
             }
         case .other:
-            HStack(spacing: 8) {
-                Image(systemName: "shippingbox").font(.system(size: 15))
-                Text(entry.title).font(.system(size: 12.5)).lineLimit(2)
+            HStack(spacing: 11) {
+                GlassCircle(systemImage: "shippingbox", size: 34)
+                Text(entry.title).font(.system(size: 12.5)).foregroundStyle(Ink.primary).lineLimit(2)
             }
-            .foregroundStyle(Self.ink)
         case .text, .richText:
             Text(entry.title)
                 .font(.system(size: 12.5))
-                .foregroundStyle(Self.ink)
+                .foregroundStyle(Ink.primary)
                 .lineLimit(4)
                 .lineSpacing(1.5)
-                .padding(.trailing, hovered || selected ? 50 : 0)
         }
     }
 
@@ -400,24 +393,22 @@ struct ClipCard: View {
             if let icon = store.appIcon(entry.appBundleID) {
                 Image(nsImage: icon).resizable().frame(width: 13, height: 13)
             }
-            Text([entry.kind.label, entry.appName, timeAgo(entry.date)].compactMap { $0 }.joined(separator: " · "))
-                .lineLimit(1)
+            Text([entry.appName, timeAgo(entry.date)].compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
         }
-        .font(.system(size: 10.5))
-        .foregroundStyle(Self.pencil)
-        .padding(.horizontal, entry.kind == .image ? 3 : 0)
+        .font(.system(size: 11))
+        .foregroundStyle(Ink.secondary)
     }
 
     private var controls: some View {
-        HStack(spacing: 5) {
-            Button { store.togglePin(entry) } label: { Image(systemName: entry.pinned ? "pin.slash.fill" : "pin.fill") }
-                .buttonStyle(MetalButtonStyle())
+        HStack(spacing: 6) {
+            Button { store.togglePin(entry) } label: { Image(systemName: entry.pinned ? "pin.slash" : "pin") }
+                .buttonStyle(RoundGlassButtonStyle())
                 .help(entry.pinned ? "Unpin" : "Pin")
             Menu { menuItems } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 22, height: 22)
-                .background(MetalDisc())
+                .frame(width: 28, height: 28)
+                .background(RoundGlassBackground(pressed: false))
                 .help("More")
         }
     }
@@ -446,7 +437,17 @@ func timeAgo(_ date: Date) -> String {
     return date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))
 }
 
-// MARK: - Materials
+// MARK: - Liquid glass (GlassDock's look)
+
+/// GlassDock's text colors: white, with softer whites for labels, hints and fills.
+enum Ink {
+    static let primary = Color.white
+    static let secondary = Color.white.opacity(0.72)
+    static let dim = Color.white.opacity(0.42)
+    static let fill = Color.white.opacity(0.16)
+    static let hover = Color.white.opacity(0.26)
+    static let orange = Color(red: 1, green: 0.62, blue: 0.04)
+}
 
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
@@ -455,236 +456,113 @@ extension Color {
     }
 }
 
+@MainActor
+enum GlassLook {
+    /// For pictures of the popup made off screen, where real glass has nothing behind it to show.
+    static var previewFill: Color?
+}
+
 extension View {
-    /// Text pressed into the board: dark, with a light edge underneath.
-    func engraved() -> some View {
-        foregroundStyle(Color(hex: 0x3E2610, opacity: 0.85))
-            .shadow(color: .white.opacity(0.35), radius: 0, x: 0, y: 1)
+    /// A tile of frosted glass with a bright rim, lit from the top left.
+    func glassTile(radius: CGFloat = 26, wash: Double = 0, rim: Double = 1) -> some View {
+        modifier(GlassTile(radius: radius, wash: wash, rim: rim))
+    }
+
+    /// A faint shadow under white text, so it reads on any glass.
+    func textShadow() -> some View {
+        shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 0.5)
     }
 }
 
-/// Small repeatable random numbers, so textures look the same every time.
-struct SeededRandom {
-    private var state: UInt64
-    init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 | 1 }
-    mutating func next() -> Double {
-        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-        return Double(state >> 11) / Double(1 << 53)
-    }
-}
+struct GlassTile: ViewModifier {
+    let radius: CGFloat
+    let wash: Double          // white over the glass: hover and selection
+    let rim: Double           // rim brightness
 
-/// The brown pressed-wood board of a clipboard.
-struct Hardboard: View {
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        shape
-            .fill(LinearGradient(colors: [Color(hex: 0xC99F6E), Color(hex: 0xB4864F), Color(hex: 0xA4773F)],
-                                 startPoint: .top, endPoint: .bottom))
-            .overlay(Speckles(seed: 7, count: 2600, darkOpacity: 0.11, lightOpacity: 0.07, streaks: 90).clipShape(shape))
-            .overlay(shape.fill(RadialGradient(colors: [.white.opacity(0.2), .clear], center: .topLeading,
-                                               startRadius: 0, endRadius: 360)))
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .black.opacity(0.25)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1.5))
-            .overlay(shape.stroke(Color(hex: 0x6B4520), lineWidth: 1))
-            .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
-    }
-}
-
-/// Fine dots and grain lines for wood and paper.
-struct Speckles: View {
-    let seed: UInt64
-    let count: Int
-    let darkOpacity: Double
-    let lightOpacity: Double
-    var streaks = 0
-
-    var body: some View {
-        Canvas { context, size in
-            var random = SeededRandom(seed: seed)
-            for _ in 0..<streaks {
-                let y = random.next() * size.height
-                let x = random.next() * size.width
-                var line = Path()
-                line.move(to: CGPoint(x: x - 60, y: y))
-                line.addLine(to: CGPoint(x: x + 60 + random.next() * 80, y: y + random.next() * 2 - 1))
-                context.stroke(line, with: .color(.black.opacity(0.035)), lineWidth: 0.6)
-            }
-            for _ in 0..<count {
-                let x = random.next() * size.width
-                let y = random.next() * size.height
-                let r = 0.4 + random.next() * 0.9
-                let dark = random.next() < 0.6
-                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
-                             with: .color(dark ? .black.opacity(darkOpacity) : .white.opacity(lightOpacity)))
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let washed = content.background(shape.fill(Color.white.opacity(wash)))
+        Group {
+            if let fill = GlassLook.previewFill {
+                washed.background(shape.fill(fill)).shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+            } else if #available(macOS 26.0, *) {
+                washed.glassEffect(.regular, in: shape)
+            } else {
+                washed
+                    .background(FrostedGlass().clipShape(shape))
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
             }
         }
-        .allowsHitTesting(false)
+        .overlay(shape.strokeBorder(Self.rimGradient(rim), lineWidth: 1).allowsHitTesting(false))
+    }
+
+    /// A bright line on the side facing the light (top left), a weaker one on the far side.
+    static func rimGradient(_ strength: Double) -> LinearGradient {
+        LinearGradient(
+            stops: [.init(color: .white.opacity(min(1, 0.62 * strength)), location: 0),
+                    .init(color: .white.opacity(0.16 * strength), location: 0.4),
+                    .init(color: .white.opacity(0.08 * strength), location: 0.7),
+                    .init(color: .white.opacity(min(1, 0.3 * strength)), location: 1)],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 
-/// The steel clip at the top of the board.
-struct MetalClip: View {
-    static let steel = LinearGradient(
-        stops: [.init(color: Color(hex: 0xFDFDFE), location: 0), .init(color: Color(hex: 0xD7DBE1), location: 0.35),
-                .init(color: Color(hex: 0xA0A7B1), location: 0.75), .init(color: Color(hex: 0xC9CED5), location: 1)],
-        startPoint: .top, endPoint: .bottom)
-    static let darkSteel = LinearGradient(
-        stops: [.init(color: Color(hex: 0xF4F5F7), location: 0), .init(color: Color(hex: 0xBFC5CD), location: 0.45),
-                .init(color: Color(hex: 0x8C939D), location: 1)],
-        startPoint: .top, endPoint: .bottom)
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            // the plate riveted to the board
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Self.steel)
-                .frame(width: 176, height: 32)
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color(hex: 0x6E757E), lineWidth: 0.8))
-                .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.9)).frame(width: 156, height: 1).padding(.top, 2) }
-                .overlay { HStack { Rivet(); Spacer(); Rivet() }.padding(.horizontal, 13) }
-                .shadow(color: .black.opacity(0.45), radius: 2.5, y: 2.5)
-                .padding(.top, 20)
-            // the lever you press, with its finger hole
-            ClipLever()
-                .fill(Self.darkSteel, style: FillStyle(eoFill: true))
-                .overlay(ClipLever().stroke(Color(hex: 0x5F666F), lineWidth: 0.8))
-                .overlay(alignment: .top) {
-                    Capsule().fill(.white.opacity(0.8)).frame(width: 60, height: 1).padding(.top, 1.5)
-                }
-                .frame(width: 116, height: 46)
-                .shadow(color: .black.opacity(0.4), radius: 3, y: 3)
-        }
-        .frame(width: 180, height: 58, alignment: .top)
-        .allowsHitTesting(false)
+/// Frosted glass for Macs before macOS 26, which don't have Liquid Glass.
+struct FrostedGlass: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
     }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-struct ClipLever: Shape {
-    func path(in r: CGRect) -> Path {
-        var path = Path()
-        let top: CGFloat = 14          // how much narrower the top is on each side
-        path.move(to: CGPoint(x: r.minX + top + 8, y: r.minY))
-        path.addLine(to: CGPoint(x: r.maxX - top - 8, y: r.minY))
-        path.addQuadCurve(to: CGPoint(x: r.maxX - top, y: r.minY + 8), control: CGPoint(x: r.maxX - top, y: r.minY))
-        path.addLine(to: CGPoint(x: r.maxX, y: r.maxY - 7))
-        path.addQuadCurve(to: CGPoint(x: r.maxX - 7, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
-        path.addLine(to: CGPoint(x: r.minX + 7, y: r.maxY))
-        path.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - 7), control: CGPoint(x: r.minX, y: r.maxY))
-        path.addLine(to: CGPoint(x: r.minX + top, y: r.minY + 8))
-        path.addQuadCurve(to: CGPoint(x: r.minX + top + 8, y: r.minY), control: CGPoint(x: r.minX + top, y: r.minY))
-        path.closeSubpath()
-        path.addRoundedRect(in: CGRect(x: r.midX - 26, y: r.minY + 8, width: 52, height: 12),
-                            cornerSize: CGSize(width: 6, height: 6))
-        return path
-    }
-}
-
-struct Rivet: View {
+/// A round glass button, like GlassDock's mute buttons.
+struct RoundGlassBackground: View {
+    let pressed: Bool
     var body: some View {
         Circle()
-            .fill(RadialGradient(colors: [.white, Color(hex: 0xA3AAB3), Color(hex: 0x5E646C)],
-                                 center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0.3, endRadius: 5))
-            .frame(width: 8, height: 8)
-            .shadow(color: .black.opacity(0.35), radius: 0.5, y: 0.5)
+            .fill(pressed ? Ink.hover : Ink.fill)
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
     }
 }
 
-struct MetalDisc: View {
-    var body: some View {
-        Circle()
-            .fill(MetalClip.steel)
-            .overlay(Circle().strokeBorder(Color(hex: 0x7C838C), lineWidth: 0.6))
-            .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
-    }
-}
-
-struct MetalButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(Color(hex: 0x3D434B))
-            .frame(width: 22, height: 22)
-            .background(MetalDisc())
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-    }
-}
-
-struct PaperButtonStyle: ButtonStyle {
+struct RoundGlassButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(Color(hex: 0x3A3226))
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .foregroundStyle(Ink.primary)
+            .frame(width: 28, height: 28)
+            .background(RoundGlassBackground(pressed: configuration.isPressed))
+    }
+}
+
+struct GlassCircle: View {
+    let systemImage: String
+    let size: CGFloat
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: size * 0.45, weight: .medium))
+            .foregroundStyle(Ink.primary)
+            .frame(width: size, height: size)
+            .background(RoundGlassBackground(pressed: false))
+    }
+}
+
+/// A pill button, like GlassDock's device pickers.
+struct PillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Ink.primary)
+            .padding(.horizontal, 14)
+            .frame(height: 28)
             .background(
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(LinearGradient(colors: [Color(hex: 0xFFFEF8), Color(hex: 0xEDE6D3)], startPoint: .top, endPoint: .bottom))
-                    .shadow(color: .black.opacity(configuration.isPressed ? 0.15 : 0.35),
-                            radius: configuration.isPressed ? 0.5 : 1.5, y: configuration.isPressed ? 0.5 : 1.5))
-            .offset(y: configuration.isPressed ? 1 : 0)
-    }
-}
-
-/// Paper for text and links, a glossy print for pictures, a manila folder for files.
-struct CardBackground: View {
-    let kind: ClipKind
-    let lifted: Bool
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-        ZStack(alignment: .topLeading) {
-            if kind == .file {
-                // the folder's tab sticks out at the top
-                UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
-                    .fill(Color(hex: 0xF0D394))
-                    .frame(width: 86, height: 14)
-                    .offset(x: 10, y: -7)
-            }
-            shape
-                .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-                .overlay(Speckles(seed: kind == .file ? 3 : 11, count: 260, darkOpacity: 0.05, lightOpacity: 0.0).clipShape(shape))
-                .overlay(shape.strokeBorder(Color.black.opacity(0.07), lineWidth: 0.5))
-        }
-        .shadow(color: .black.opacity(0.32), radius: lifted ? 2.5 : 1.2, y: lifted ? 2.5 : 1.2)
-        .shadow(color: .black.opacity(lifted ? 0.28 : 0.16), radius: lifted ? 10 : 5, y: lifted ? 7 : 3)
-    }
-
-    private var colors: [Color] {
-        switch kind {
-        case .file: [Color(hex: 0xF6DEA6), Color(hex: 0xEAC985)]
-        case .image: [Color.white, Color(hex: 0xF3F3F1)]
-        default: [Color(hex: 0xFFFEF8), Color(hex: 0xF5F0E1)]
-        }
-    }
-}
-
-struct Pushpin: View {
-    var body: some View {
-        ZStack {
-            Ellipse().fill(Color.black.opacity(0.3)).frame(width: 12, height: 6).offset(x: 4, y: 8).blur(radius: 1.5)
-            Circle()
-                .fill(RadialGradient(colors: [Color(hex: 0xFF8A80), Color(hex: 0xD32F2F), Color(hex: 0x8E1515)],
-                                     center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0.5, endRadius: 9))
-                .frame(width: 16, height: 16)
-            Circle().fill(Color.white.opacity(0.75)).frame(width: 4, height: 4).offset(x: -3, y: -3)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-/// Shown when nothing has been copied yet.
-struct StickyNote: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Nothing copied yet").font(.custom("Noteworthy", size: 18).weight(.bold))
-            Text("Copy some text, a picture, a link or a file, and it will show up here.")
-                .font(.custom("Noteworthy", size: 14))
-        }
-        .foregroundStyle(Color(hex: 0x3B3320))
-        .padding(16)
-        .frame(width: 236, alignment: .leading)
-        .background(
-            LinearGradient(colors: [Color(hex: 0xFFF59D), Color(hex: 0xFBE76A)], startPoint: .top, endPoint: .bottom)
-                .shadow(color: .black.opacity(0.35), radius: 4, y: 3))
-        .rotationEffect(.degrees(-2.5))
+                Capsule()
+                    .fill(configuration.isPressed ? Ink.hover : Ink.fill)
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 1)))
     }
 }
