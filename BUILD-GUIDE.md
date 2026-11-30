@@ -7,9 +7,10 @@ This file has **all the source code and every step** you need to make Clipboard 
 The person wants you to build this app on their Mac from this file alone. Don't download anything, and don't change the code.
 
 1. Check that the Xcode Command Line Tools are installed: `xcode-select -p` should print a path. If it doesn't, ask the person to run `xcode-select --install` and wait until it has finished.
-2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything.
-3. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
-4. Tell the person to turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility, and about the rest of "Upgrading from the old version" if they had it.
+2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything: a shortened file still builds, but the app then loses its look or features.
+3. Run the check in step 3 of "Build it from this file". Every file has to say `OK`. If a file says `CHANGED`, write that file again, exactly as shown, until it says `OK`.
+4. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
+5. Tell the person to turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility, and about the rest of "Upgrading from the old version" if they had it.
 
 If you can't create files or run commands yourself, walk the person through the same steps, one at a time. If the build fails, show the exact error first, and only change a file when the error clearly points to it.
 
@@ -19,7 +20,7 @@ If you can't create files or run commands yourself, walk the person through the 
 
 - Press **⌃V** (Control + V) and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
 - It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
-- It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
+- It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker. Settings looks the same: raised cards, with switches and choices pressed into them.
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌘R** renames it: files on your Mac (saved screenshots, recordings) are renamed on disk too, other items keep the name in the history. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
@@ -77,7 +78,28 @@ There are 10 files. Each path is relative to `~/code/ClipboardShelf`:
 - `make-signing-cert.sh`
 - `.gitignore`
 
-**3. Build, install, and open it**
+**3. Check that every file is exactly right**
+
+Run this in Terminal. Every file should say `OK`. A file that says `CHANGED` isn't exactly as shown below (something was left out or changed): copy it again.
+
+```bash
+cd ~/code/ClipboardShelf && while read -r sum file; do
+  [ "$(awk 1 "$file" 2>/dev/null | shasum -a 256 | cut -c1-64)" = "$sum" ] && echo "OK       $file" || echo "CHANGED  $file"
+done <<'SUMS'
+ea79fb35a9c73fa822d67efba6b803ace7cebd249b7141b5663d47983247e383 Package.swift
+ff92777c124a1c83891f122826836826788d3f645b9722b19707c56c0cb146c1 Sources/ClipboardShelf/App.swift
+8503c8006771552f0ef352a389e1172dab8ee8d81eb05c70f754e86f969a1a77 Sources/ClipboardShelf/ClipStore.swift
+3acd22616e362ce8b019ae73df8ff593c784cf96287138f56508ffd5067f32ec Sources/ClipboardShelf/ClipboardPopup.swift
+8c15fd821c2609a8f3a26215163346545bedfc00bd2ab3842642f21e20078b96 Sources/ClipboardShelf/HotKey.swift
+b5b6e6b652473e3637f97ac0cea966e90140d0024dc1db674972d8a2a90ab109 Sources/ClipboardShelf/InputSwitcher.swift
+a02f55d1b2a8b3240b4ee162b405dce3f5b03217ab67878bec5037db4374d7aa Sources/ClipboardShelf/SettingsView.swift
+910194d67823642df1bef39feaa00e9a3fbed7a25b8d2eca5798b856eb2e4562 build-app.sh
+437ea52fe4c3b7c53a9020e80e78f61928d0fdacadf63982e9a78e15d31a9b7c make-signing-cert.sh
+0127b47d29f25aa72765aeae42b027a0ef39344d8917cebcc56ffcc8494076b3 .gitignore
+SUMS
+```
+
+**4. Build, install, and open it**
 
 ```bash
 cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh
@@ -87,7 +109,7 @@ The first build takes about 1 minute.
 
 If something goes wrong, copy the whole error from Terminal and paste it into a chatbot, together with this file. It can usually tell you which step failed.
 
-**Or, in one command:** the repo's `install.sh` does steps 1 to 3 in one go. If you have it on this Mac, run `bash ~/Downloads/install.sh` (change the path to where it actually is).
+**Or, in one command:** the repo's `install.sh` does steps 1 to 4 in one go. If you have it on this Mac, run `bash ~/Downloads/install.sh` (change the path to where it actually is).
 
 ## After it's installed
 
@@ -215,6 +237,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(store: clips, hotKeys: hotKeys)))
             window.title = "Clipboard Shelf Settings"
             window.styleMask = [.titled, .closable]
+            // the same light gray as the cards, up into the title bar, in light and dark mode alike
+            window.titlebarAppearsTransparent = true
+            window.backgroundColor = NSColor(Neu.base)
+            window.appearance = NSAppearance(named: .aqua)
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.center()
@@ -1806,13 +1832,22 @@ struct NeuSurfaceButtonStyle: ButtonStyle {
 }
 
 struct NeuPillButtonStyle: ButtonStyle {
+    /// Pressed in and yellow, for a button that's waiting for you (like recording a shortcut).
+    var active = false
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold, design: .rounded))
             .foregroundStyle(Neu.ink)
             .padding(.horizontal, 15)
             .frame(height: 32)
-            .background(Capsule().neuSurface(pressed: configuration.isPressed, depth: 0.55))
+            .background {
+                if active {
+                    Capsule().fill(Neu.accent.shadow(.inner(color: .black.opacity(0.2), radius: 3, x: 2, y: 2)))
+                } else {
+                    Capsule().neuSurface(pressed: configuration.isPressed, depth: 0.55)
+                }
+            }
     }
 }
 
@@ -2367,6 +2402,8 @@ private enum FocusedAppSwitch {
 import ServiceManagement
 import SwiftUI
 
+/// Settings, drawn in the same soft neumorphic style as the clipboard:
+/// raised cards on one light gray, switches and choices pressed into them.
 struct SettingsView: View {
     @ObservedObject var store: ClipStore
     @ObservedObject var hotKeys: HotKeyCenter
@@ -2379,54 +2416,59 @@ struct SettingsView: View {
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        Form {
-            Section("Clipboard history") {
-                LabeledContent("Shortcut") {
-                    HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 16) {
+            if !trusted { permissionCard }
+            section("Clipboard history") {
+                row("Shortcut") {
+                    HStack(spacing: 10) {
                         Button(hotKeys.isRecording ? "Press keys…" : hotKeys.shortcut.display) {
                             if hotKeys.isRecording { hotKeys.finishRecording(with: nil) } else { hotKeys.startRecording() }
                         }
-                        .frame(minWidth: 96)
+                        .buttonStyle(NeuPillButtonStyle(active: hotKeys.isRecording))
+                        let canReset = !hotKeys.isRecording && hotKeys.shortcut != .standard
                         Button("Reset") { hotKeys.resetToStandard() }
-                            .disabled(hotKeys.isRecording || hotKeys.shortcut == .standard)
+                            .buttonStyle(NeuPillButtonStyle())
+                            .disabled(!canReset)
+                            .opacity(canReset ? 1 : 0.45)
                     }
                 }
-                if !hotKeys.message.isEmpty {
-                    Text(hotKeys.message).font(.caption).foregroundStyle(.secondary)
-                }
+                if !hotKeys.message.isEmpty { note(hotKeys.message) }
+                Groove()
                 Toggle("Paste into the app you're using when you pick an item", isOn: $pasteAutomatically)
-                Picker("Open the clipboard", selection: $placement) {
-                    ForEach(ClipboardPopup.Placement.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                Groove()
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Open the clipboard")
+                    ForEach(ClipboardPopup.Placement.allCases, id: \.rawValue) { option in
+                        NeuRadio(title: option.label, selected: placement == option.rawValue) { placement = option.rawValue }
+                    }
                 }
-                Picker("Keep the last", selection: $historySize) {
-                    ForEach([25, 50, 100, 200, 500], id: \.self) { Text("\($0) items").tag($0) }
+                Groove()
+                row("Keep the last") {
+                    NeuSegmented(options: [25, 50, 100, 200, 500], selection: $historySize) { "\($0)" }
                 }
+                Groove()
                 Toggle("Pause clipboard history", isOn: $store.paused)
-                LabeledContent("\(store.entries.count) items saved") {
-                    Button("Clear History…") { confirmClear = true }
+                Groove()
+                row("\(store.entries.count) items saved") {
+                    Button("Clear History…") { confirmClear = true }.buttonStyle(NeuPillButtonStyle())
                 }
-                Text("Pinned items are always kept. Passwords copied from password managers are never saved.")
-                    .font(.caption).foregroundStyle(.secondary)
+                note("Pinned items are always kept. Passwords copied from password managers are never saved.")
             }
-            Section("Input sources") {
+            section("Input sources") {
                 Toggle("Press ⌘⇧ together and let go to switch input source", isOn: $hotKeys.switchesInput)
-                Text("Switches to the next input source, for example U.S. ⇄ Pinyin. Holding ⌘⇧ with another key, like ⌘⇧4, doesn't switch.")
-                    .font(.caption).foregroundStyle(.secondary)
+                note("Switches to the next input source, for example U.S. ⇄ Pinyin. Holding ⌘⇧ with another key, like ⌘⇧4, doesn't switch.")
             }
-            if !trusted {
-                Section("Permission needed") {
-                    Text("⌘⇧ input switching, pasting for you and shortcuts with fn need Accessibility permission. Press Allow…, then turn on Clipboard Shelf in the list. If it's already on there, remove it with − and turn it on again.")
-                        .font(.callout)
-                    Button("Allow…") { ClipboardPopup.askForAccessibility() }
-                }
-            }
-            Section("General") {
+            section("General") {
                 Toggle("Open at login", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 470)
+        .toggleStyle(NeuToggleStyle())
+        .padding(.horizontal, 26).padding(.top, 14).padding(.bottom, 28)
+        .frame(width: 500)
         .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(Neu.ink)
+        .background(Neu.base)
+        .environment(\.colorScheme, .light)
         .onReceive(tick) { _ in trusted = AXIsProcessTrusted() }
         .onChange(of: historySize) { store.applyHistorySize() }
         .confirmationDialog("Clear clipboard history?", isPresented: $confirmClear) {
@@ -2436,6 +2478,55 @@ struct SettingsView: View {
         }
     }
 
+    /// A small heading over a raised card.
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 11.5, weight: .black, design: .rounded))
+                .tracking(0.8)
+                .padding(.leading, 6)
+            VStack(alignment: .leading, spacing: 10) { content() }
+                .padding(.horizontal, 18).padding(.vertical, 15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 24, style: .continuous).neuSurface(pressed: false, depth: 0.85))
+        }
+    }
+
+    private func row<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 12) {
+            label(title)
+            Spacer(minLength: 8)
+            control()
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 13, weight: .semibold, design: .rounded))
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(Neu.soft)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Shown at the top while macOS doesn't allow pasting and ⌘⇧ yet.
+    private var permissionCard: some View {
+        HStack(spacing: 12) {
+            Circle().fill(Neu.accent).frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Permission needed").font(.system(size: 13, weight: .bold, design: .rounded))
+                note("Pasting for you and ⌘⇧ need Accessibility. Press Allow and turn on Clipboard Shelf. If it's already on, remove it with − and add it again.")
+            }
+            Spacer(minLength: 4)
+            Button("Allow") { ClipboardPopup.askForAccessibility() }.buttonStyle(NeuPillButtonStyle())
+        }
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).neuPressed(depth: 0.8))
+        .padding(.top, 6)
+    }
+
     private func setLaunchAtLogin(_ on: Bool) {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
@@ -2443,6 +2534,106 @@ struct SettingsView: View {
             NSSound.beep()
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+/// A switch: a track pressed into the card, with a raised knob. Yellow when it's on.
+struct NeuToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 14) {
+            configuration.label
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                if configuration.isOn {
+                    Capsule().fill(Neu.accent
+                        .shadow(.inner(color: .black.opacity(0.2), radius: 3, x: 2, y: 2))
+                        .shadow(.inner(color: .white.opacity(0.45), radius: 3, x: -2, y: -2)))
+                } else {
+                    Capsule().neuPressed(depth: 0.65)
+                }
+                Circle()
+                    .fill(Neu.base)
+                    .shadow(color: Neu.shade.opacity(0.8), radius: 2.5, x: 1.5, y: 1.5)
+                    .shadow(color: .white.opacity(0.9), radius: 2, x: -1, y: -1)
+                    .frame(width: 22, height: 22)
+                    .padding(3)
+            }
+            .frame(width: 50, height: 28)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { configuration.isOn.toggle() }
+        }
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// One choice out of a few: a small well that gets a yellow dot when it's the chosen one.
+struct NeuRadio: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().neuPressed(depth: 0.5)
+                    if selected { Circle().fill(Neu.accent).frame(width: 10, height: 10) }
+                }
+                .frame(width: 22, height: 22)
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(selected ? Neu.ink : Neu.ink.opacity(0.8))
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 2)
+    }
+}
+
+/// A row of options in one pressed-in track. The chosen one rises out of it.
+struct NeuSegmented<Value: Hashable>: View {
+    let options: [Value]
+    @Binding var selection: Value
+    let title: (Value) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let on = option == selection
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { selection = option }
+                } label: {
+                    Text(title(option))
+                        .font(.system(size: 12, weight: on ? .bold : .semibold, design: .rounded))
+                        .foregroundStyle(on ? Neu.ink : Neu.soft)
+                        .frame(minWidth: 36).padding(.horizontal, 4)
+                        .frame(height: 26)
+                        .background {
+                            if on { Capsule().neuSurface(pressed: false, depth: 0.35) }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Capsule().neuPressed(depth: 0.6))
+    }
+}
+
+/// A thin line cut into the card between settings.
+struct Groove: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Neu.shade.opacity(0.35)).frame(height: 1)
+            Rectangle().fill(.white.opacity(0.9)).frame(height: 1)
+        }
     }
 }
 ```

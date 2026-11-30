@@ -92,6 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(store: clips, hotKeys: hotKeys)))
             window.title = "Clipboard Shelf Settings"
             window.styleMask = [.titled, .closable]
+            // the same light gray as the cards, up into the title bar, in light and dark mode alike
+            window.titlebarAppearsTransparent = true
+            window.backgroundColor = NSColor(Neu.base)
+            window.appearance = NSAppearance(named: .aqua)
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.center()

@@ -1,5 +1,5 @@
 # Regenerates BUILD-GUIDE.md and the one-step installer install.sh. Run after changing code: python3 make-guide.py .
-import sys, os
+import sys, os, hashlib
 root = sys.argv[1]
 files = [
     ("Package.swift", "swift"),
@@ -60,9 +60,10 @@ This file has **all the source code and every step** you need to make Clipboard 
 The person wants you to build this app on their Mac from this file alone. Don't download anything, and don't change the code.
 
 1. Check that the Xcode Command Line Tools are installed: `xcode-select -p` should print a path. If it doesn't, ask the person to run `xcode-select --install` and wait until it has finished.
-2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything.
-3. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
-4. Tell the person to turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility, and about the rest of "Upgrading from the old version" if they had it.
+2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything: a shortened file still builds, but the app then loses its look or features.
+3. Run the check in step 3 of "Build it from this file". Every file has to say `OK`. If a file says `CHANGED`, write that file again, exactly as shown, until it says `OK`.
+4. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
+5. Tell the person to turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility, and about the rest of "Upgrading from the old version" if they had it.
 
 If you can't create files or run commands yourself, walk the person through the same steps, one at a time. If the build fails, show the exact error first, and only change a file when the error clearly points to it.
 
@@ -72,7 +73,7 @@ If you can't create files or run commands yourself, walk the person through the 
 
 - Press **⌃V** (Control + V) and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
 - It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
-- It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
+- It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker. Settings looks the same: raised cards, with switches and choices pressed into them.
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌘R** renames it: files on your Mac (saved screenshots, recordings) are renamed on disk too, other items keep the name in the history. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
@@ -123,7 +124,21 @@ There are 10 files. Each path is relative to `~/code/ClipboardShelf`:
 for path, _ in files:
     head += f"- `{path}`\n"
 head += """
-**3. Build, install, and open it**
+**3. Check that every file is exactly right**
+
+Run this in Terminal. Every file should say `OK`. A file that says `CHANGED` isn't exactly as shown below (something was left out or changed): copy it again.
+
+```bash
+cd ~/code/ClipboardShelf && while read -r sum file; do
+  [ "$(awk 1 "$file" 2>/dev/null | shasum -a 256 | cut -c1-64)" = "$sum" ] && echo "OK       $file" || echo "CHANGED  $file"
+done <<'SUMS'
+"""
+for path, _ in files:
+    head += hashlib.sha256((sources[path] + "\n").encode("utf-8")).hexdigest() + " " + path + "\n"
+head += """SUMS
+```
+
+**4. Build, install, and open it**
 
 ```bash
 cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh
@@ -133,7 +148,7 @@ The first build takes about 1 minute.
 
 If something goes wrong, copy the whole error from Terminal and paste it into a chatbot, together with this file. It can usually tell you which step failed.
 
-**Or, in one command:** the repo's `install.sh` does steps 1 to 3 in one go. If you have it on this Mac, run `bash ~/Downloads/install.sh` (change the path to where it actually is).
+**Or, in one command:** the repo's `install.sh` does steps 1 to 4 in one go. If you have it on this Mac, run `bash ~/Downloads/install.sh` (change the path to where it actually is).
 
 ## After it's installed
 

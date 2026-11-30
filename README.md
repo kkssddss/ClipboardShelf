@@ -15,7 +15,7 @@ Press **⌃V** and it opens next to your text cursor. Click an item and it's pas
 - **Opens where you're working.** It opens next to the text cursor, on whichever screen you're using, Mac screen or external monitor. Settings can make it open at the mouse or in the middle of the screen instead.
 - **Scrolls where you scroll.** While it's open, scrolling anywhere scrolls the clipboard, not the window behind it.
 - **⌘⇧ switches input sources.** Press ⌘ and ⇧ together and let go to switch input source, for example U.S. ⇄ Pinyin, like Ctrl + Shift on Windows. Chinese, Japanese and Korean input methods switch properly too.
-- **Soft, neumorphic look.** One light gray surface, raised cards, and the selected card pressed in.
+- **Soft, neumorphic look.** One light gray surface, raised cards, and the selected card pressed in. Settings matches.
 - **Private.** Everything stays on your Mac. Passwords copied from password managers are never saved.
 
 ## Install
