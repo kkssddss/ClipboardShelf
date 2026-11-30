@@ -26,6 +26,16 @@ This file has **all the source code and every step** you need to make Clipboard 
 
 - A clipboard icon sits in the menu bar. **Click** it to open the clipboard. **Long-press** (or right-click) it for Clipboard History, Settings, Open at Login and Quit.
 
+## Upgrading from the old version (Clothesline, with the line of screenshots)
+
+Just install the new version the same way (download the new `install.sh` and run it). It quits the old app and removes it, with its settings and permissions. The line of screenshots, the animals and the 🧺 icon are gone; the menu bar now shows a clipboard icon.
+
+A few things are left for you to decide:
+
+- **Saved clipboard screenshots** stay in Pictures, in a folder named "Clipboard Shelf" (or "Clothesline"). Delete it if you don't need them.
+- **The old source code folder** `~/code/Clothesline` (the new one is `~/code/ClipboardShelf`) can be deleted.
+- **If "Open at login" was on**, turn it on again in Clipboard Shelf's Settings. If an old "Clothesline" item still shows under System Settings › General › Login Items, remove it there.
+
 ## What you need
 
 - A Mac running **macOS 14 or later**. Apple silicon and Intel both work: whichever Mac you build on, you get a version made for that Mac.
@@ -2303,9 +2313,12 @@ if [ ! -w "$DEST" ]; then
     mkdir -p "$DEST"
 fi
 pkill -x ClipboardShelf 2>/dev/null || true
-# Earlier versions of this app had another name; remove that copy too
+# Earlier versions were called Clothesline and also hung screenshots on a line at the top of the screen.
+# Quit and remove that app wherever it was installed, with its settings and permissions.
 pkill -x Clothesline 2>/dev/null || true
-rm -rf "$DEST/Clothesline.app"
+rm -rf "/Applications/Clothesline.app" "$HOME/Applications/Clothesline.app" 2>/dev/null || true
+defaults delete local.clothesline >/dev/null 2>&1 || true
+tccutil reset All local.clothesline >/dev/null 2>&1 || true
 rm -rf "$DEST/Clipboard Shelf.app"
 cp -R "$APP" "$DEST/"
 # Right after quitting, macOS sometimes refuses to open it; wait a moment and try again

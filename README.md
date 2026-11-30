@@ -35,6 +35,16 @@ You need **macOS 14 or later** and the **Xcode Command Line Tools** (`xcode-sele
 
 No internet? [BUILD-GUIDE.md](BUILD-GUIDE.md) has every source file and step in one document.
 
+## Upgrading from the old version (Clothesline, with the line of screenshots)
+
+Just install the new version the same way (download the new `install.sh` and run it). It quits the old app and removes it, with its settings and permissions. The line of screenshots, the animals and the 🧺 icon are gone; the menu bar now shows a clipboard icon.
+
+A few things are left for you to decide:
+
+- **Saved clipboard screenshots** stay in Pictures, in a folder named "Clipboard Shelf" (or "Clothesline"). Delete it if you don't need them.
+- **The old source code folder** `~/code/Clothesline` (the new one is `~/code/ClipboardShelf`) can be deleted.
+- **If "Open at login" was on**, turn it on again in Clipboard Shelf's Settings. If an old "Clothesline" item still shows under System Settings › General › Login Items, remove it there.
+
 ## Build from source
 
 ```bash

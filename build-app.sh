@@ -60,9 +60,12 @@ if [ ! -w "$DEST" ]; then
     mkdir -p "$DEST"
 fi
 pkill -x ClipboardShelf 2>/dev/null || true
-# Earlier versions of this app had another name; remove that copy too
+# Earlier versions were called Clothesline and also hung screenshots on a line at the top of the screen.
+# Quit and remove that app wherever it was installed, with its settings and permissions.
 pkill -x Clothesline 2>/dev/null || true
-rm -rf "$DEST/Clothesline.app"
+rm -rf "/Applications/Clothesline.app" "$HOME/Applications/Clothesline.app" 2>/dev/null || true
+defaults delete local.clothesline >/dev/null 2>&1 || true
+tccutil reset All local.clothesline >/dev/null 2>&1 || true
 rm -rf "$DEST/Clipboard Shelf.app"
 cp -R "$APP" "$DEST/"
 # Right after quitting, macOS sometimes refuses to open it; wait a moment and try again
