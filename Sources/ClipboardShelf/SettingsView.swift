@@ -45,7 +45,7 @@ struct SettingsView: View {
             }
             if !trusted {
                 Section("Permission needed") {
-                    Text("The fn shortcut, ⌘⇧ input switching and pasting for you need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
+                    Text("⌘⇧ input switching, pasting for you and shortcuts with fn need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
                         .font(.callout)
                     Button("Open Accessibility Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {

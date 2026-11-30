@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-// The keyboard shortcut that opens the clipboard popup. fn V by default, and you can change it in Settings.
+// The keyboard shortcut that opens the clipboard popup. ⌃V by default, and you can change it in Settings.
 //
 // Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
 // Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
@@ -14,7 +14,7 @@ struct Shortcut: Codable, Equatable, Sendable {
     var keyLabel: String
 
     static let standard = Shortcut(
-        keyCode: UInt16(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags.function.rawValue, keyLabel: "V")
+        keyCode: UInt16(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags.control.rawValue, keyLabel: "V")
 
     static let modifierKeys: NSEvent.ModifierFlags = [.function, .control, .option, .shift, .command]
 
@@ -329,7 +329,7 @@ final class HotKeyCenter: ObservableObject {
         guard let new = Shortcut.from(keyCode: event.keyCode, rawFlags: event.modifierFlags.rawValue,
                                       characters: event.charactersIgnoringModifiers) else {
             NSSound.beep()
-            message = "Hold fn, ⌃, ⌥ or ⌘ while pressing the key (for example fn V or ⌥⌘V)."
+            message = "Hold fn, ⌃, ⌥ or ⌘ while pressing the key (for example ⌃V or ⌥⌘V)."
             return
         }
         finishRecording(with: new)

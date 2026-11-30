@@ -14,6 +14,7 @@ files = [
     ("Sources/ClipboardShelf/Rope.swift", "swift"),
     ("Sources/ClipboardShelf/Animals.swift", "swift"),
     ("build-app.sh", "bash"),
+    ("make-signing-cert.sh", "bash"),
     (".gitignore", "text"),
 ]
 sources = {}
@@ -62,7 +63,7 @@ This file has **all the source code and every step** you need to make Clipboard 
 
 **Clipboard history**
 
-- Press **fn V** and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
+- Press **⌃V** (Control + V) and a small clipboard pops up next to your text cursor, like the clipboard history on Windows (Win + V). It shows the last 50 things you copied, newest at the top.
 - It keeps every common format: plain text, rich text (RTF, HTML), links, pictures (PNG, JPEG, HEIC, GIF, TIFF, PDF), files from Finder, colors, and anything else an app puts on the clipboard.
 - It's made of liquid glass, in the same style as GlassDock's Control Center: a stack of frosted glass tiles with a bright rim, white text, round glass buttons and pill buttons. On macOS 26 it uses Apple's own Liquid Glass; older macOS versions get frosted glass.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **⌘P** pins it, so it's kept forever. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
@@ -117,7 +118,7 @@ mkdir -p ~/code/ClipboardShelf/Sources/ClipboardShelf && cd ~/code/ClipboardShel
 
 **2. Create each file named in "Source code" below, and paste its contents in exactly as shown**
 
-There are 13 files. Each path is relative to `~/code/ClipboardShelf`:
+There are 14 files. Each path is relative to `~/code/ClipboardShelf`:
 
 """
 for path, _ in files:
@@ -134,10 +135,11 @@ The first build takes about 1 minute.
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. The fn V shortcut, ⌘⇧ input switching and pasting for you only work after this. (If you pick a shortcut with ⌃, ⌥ or ⌘ instead of fn, the shortcut works without it, but the popup can then only copy, not paste.)
+- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.) 
 - If a window asks whether the app can access your Desktop folder, click **Allow**. Otherwise it can't find your screenshots.
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
-- **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again. Each new build counts as a new app for macOS, so turn Clipboard Shelf off and on again under Accessibility.
+- **Optional, so Accessibility stays on after rebuilding:** run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh` again. It makes a signing certificate that only lives on this Mac; macOS asks for your login password once, to trust it for signing code. Without it, every new build counts as a new app for macOS, and you have to turn Clipboard Shelf off and on again under Accessibility.
+- **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again.
 
 ---
 

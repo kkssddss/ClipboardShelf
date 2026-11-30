@@ -40,7 +40,19 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# Sign with this Mac's own "Clipboard Shelf Local Signing" certificate if make-signing-cert.sh has made one:
+# then macOS keeps the Accessibility permission when the app is rebuilt. Otherwise sign ad hoc.
+SIGN_NAME="Clipboard Shelf Local Signing"
+SIGN_KEYCHAIN="$HOME/Library/Keychains/clipboard-shelf-signing.keychain-db"
+SIGN_PASSWORD_FILE="$HOME/Library/Application Support/Clipboard Shelf/Signing/keychain-password"
+if [ -f "$SIGN_KEYCHAIN" ] && [ -f "$SIGN_PASSWORD_FILE" ] \
+    && security unlock-keychain -p "$(cat "$SIGN_PASSWORD_FILE")" "$SIGN_KEYCHAIN" 2>/dev/null \
+    && codesign --force --sign "$SIGN_NAME" "$APP" 2>/dev/null; then
+    echo "Signed with $SIGN_NAME"
+else
+    codesign --force --sign - "$APP"
+    echo "Signed ad hoc. After each build, turn Clipboard Shelf off and on again in Accessibility (or run make-signing-cert.sh once)."
+fi
 
 # Quit the old version if it's running, install into Applications, and open it again.
 # Without permission to write to /Applications, install into your own ~/Applications instead

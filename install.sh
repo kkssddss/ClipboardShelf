@@ -829,7 +829,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-// The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with fn V.
+// The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with ⌃V.
 // It's made of liquid glass in the style of GlassDock's Control Center: a stack of frosted glass tiles
 // with a bright rim lit from the top left, white text, round glass buttons and pill buttons.
 
@@ -1399,7 +1399,7 @@ cat > 'Sources/ClipboardShelf/HotKey.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import AppKit
 import Carbon.HIToolbox
 
-// The keyboard shortcut that opens the clipboard popup. fn V by default, and you can change it in Settings.
+// The keyboard shortcut that opens the clipboard popup. ⌃V by default, and you can change it in Settings.
 //
 // Shortcuts with fn need a keyboard event tap, which macOS only allows with Accessibility permission.
 // Shortcuts with ⌃ ⌥ ⌘ instead use the system's hot key service, which needs no permission.
@@ -1412,7 +1412,7 @@ struct Shortcut: Codable, Equatable, Sendable {
     var keyLabel: String
 
     static let standard = Shortcut(
-        keyCode: UInt16(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags.function.rawValue, keyLabel: "V")
+        keyCode: UInt16(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags.control.rawValue, keyLabel: "V")
 
     static let modifierKeys: NSEvent.ModifierFlags = [.function, .control, .option, .shift, .command]
 
@@ -1727,7 +1727,7 @@ final class HotKeyCenter: ObservableObject {
         guard let new = Shortcut.from(keyCode: event.keyCode, rawFlags: event.modifierFlags.rawValue,
                                       characters: event.charactersIgnoringModifiers) else {
             NSSound.beep()
-            message = "Hold fn, ⌃, ⌥ or ⌘ while pressing the key (for example fn V or ⌥⌘V)."
+            message = "Hold fn, ⌃, ⌥ or ⌘ while pressing the key (for example ⌃V or ⌥⌘V)."
             return
         }
         finishRecording(with: new)
@@ -1945,7 +1945,7 @@ struct SettingsView: View {
             }
             if !trusted {
                 Section("Permission needed") {
-                    Text("The fn shortcut, ⌘⇧ input switching and pasting for you need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
+                    Text("⌘⇧ input switching, pasting for you and shortcuts with fn need Accessibility permission. In System Settings, go to Privacy & Security › Accessibility and turn on Clipboard Shelf.")
                         .font(.callout)
                     Button("Open Accessibility Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -2891,7 +2891,19 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# Sign with this Mac's own "Clipboard Shelf Local Signing" certificate if make-signing-cert.sh has made one:
+# then macOS keeps the Accessibility permission when the app is rebuilt. Otherwise sign ad hoc.
+SIGN_NAME="Clipboard Shelf Local Signing"
+SIGN_KEYCHAIN="$HOME/Library/Keychains/clipboard-shelf-signing.keychain-db"
+SIGN_PASSWORD_FILE="$HOME/Library/Application Support/Clipboard Shelf/Signing/keychain-password"
+if [ -f "$SIGN_KEYCHAIN" ] && [ -f "$SIGN_PASSWORD_FILE" ] \
+    && security unlock-keychain -p "$(cat "$SIGN_PASSWORD_FILE")" "$SIGN_KEYCHAIN" 2>/dev/null \
+    && codesign --force --sign "$SIGN_NAME" "$APP" 2>/dev/null; then
+    echo "Signed with $SIGN_NAME"
+else
+    codesign --force --sign - "$APP"
+    echo "Signed ad hoc. After each build, turn Clipboard Shelf off and on again in Accessibility (or run make-signing-cert.sh once)."
+fi
 
 # Quit the old version if it's running, install into Applications, and open it again.
 # Without permission to write to /Applications, install into your own ~/Applications instead
@@ -2910,6 +2922,85 @@ cp -R "$APP" "$DEST/"
 sleep 1
 open "$DEST/Clipboard Shelf.app" || { sleep 2; open "$DEST/Clipboard Shelf.app"; }
 echo "Done. Installed $DEST/Clipboard Shelf.app and opened it."
+CLIPBOARD_SHELF_FILE_END
+
+cat > 'make-signing-cert.sh' <<'CLIPBOARD_SHELF_FILE_END'
+#!/bin/bash
+# Optional, run once per Mac: makes a "Clipboard Shelf Local Signing" certificate that build-app.sh signs with.
+# Signed this way, macOS remembers the Accessibility permission when you rebuild the app.
+# (Signed ad hoc, every build counts as a new app and the permission has to be given again.)
+#
+# The certificate only lives on this Mac, in its own small keychain. macOS asks for your login
+# password once, to trust it for signing code. Nothing is sent anywhere.
+# Usage: bash make-signing-cert.sh
+set -euo pipefail
+
+NAME="Clipboard Shelf Local Signing"
+KEYCHAIN="$HOME/Library/Keychains/clipboard-shelf-signing.keychain-db"
+DIR="$HOME/Library/Application Support/Clipboard Shelf/Signing"
+PASSWORD_FILE="$DIR/keychain-password"
+
+if [ -f "$KEYCHAIN" ] && [ -f "$PASSWORD_FILE" ] && security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "$NAME" \
+    && security list-keychains -d user | grep -q "clipboard-shelf-signing"; then
+    echo "The signing certificate is already set up."
+    exit 0
+fi
+
+if [ ! -f "$KEYCHAIN" ] || [ ! -f "$PASSWORD_FILE" ]; then
+    rm -f "$KEYCHAIN"
+    mkdir -p "$DIR"
+    chmod 700 "$DIR"
+    # A random password just for this keychain, kept where build-app.sh can read it
+    /usr/bin/openssl rand -hex 16 | tr -d '\n' > "$PASSWORD_FILE"
+    chmod 600 "$PASSWORD_FILE"
+    PASSWORD=$(cat "$PASSWORD_FILE")
+    security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+    security set-keychain-settings "$KEYCHAIN"     # never locks itself
+
+    TMP=$(mktemp -d)
+    trap 'rm -rf "$TMP"' EXIT
+    cat > "$TMP/cert.cnf" <<'CNF'
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = Clipboard Shelf Local Signing
+[ext]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+CNF
+    /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$TMP/cert.cnf" \
+        -keyout "$TMP/key.pem" -out "$TMP/cert.pem" 2>/dev/null
+    /usr/bin/openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" -name "$NAME" \
+        -out "$TMP/identity.p12" -passout pass:"$PASSWORD"
+    security import "$TMP/identity.p12" -k "$KEYCHAIN" -P "$PASSWORD" -T /usr/bin/codesign
+    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASSWORD" "$KEYCHAIN" >/dev/null
+fi
+
+PASSWORD=$(cat "$PASSWORD_FILE")
+security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+
+# codesign only finds certificates in keychains on the search list, so add this one (keeping the others)
+if ! security list-keychains -d user | grep -q "clipboard-shelf-signing"; then
+    KEYCHAINS=()
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line#\"}"
+        line="${line%\"}"
+        [ -n "$line" ] && KEYCHAINS+=("$line")
+    done < <(security list-keychains -d user)
+    security list-keychains -d user -s "${KEYCHAINS[@]}" "$KEYCHAIN"
+fi
+if ! security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "$NAME"; then
+    CERT=$(mktemp)
+    security find-certificate -c "$NAME" -p "$KEYCHAIN" > "$CERT"
+    echo "macOS will now ask for your login password, to trust this certificate for signing code only."
+    security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$CERT"
+    rm -f "$CERT"
+fi
+echo "Done. Run ./build-app.sh: from now on Accessibility stays on after rebuilding."
 CLIPBOARD_SHELF_FILE_END
 
 cat > '.gitignore' <<'CLIPBOARD_SHELF_FILE_END'

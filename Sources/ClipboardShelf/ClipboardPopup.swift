@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-// The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with fn V.
+// The clipboard popup: a small window like Windows' clipboard history (Win + V), opened with ⌃V.
 // It's made of liquid glass in the style of GlassDock's Control Center: a stack of frosted glass tiles
 // with a bright rim lit from the top left, white text, round glass buttons and pill buttons.
 
