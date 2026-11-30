@@ -1,6 +1,17 @@
 # Clipboard Shelf: Build It Yourself
 
-This file has **all the source code and every step** you need to make Clipboard Shelf. Copy it to another Mac, follow the steps, and you'll build the exact same app on that Mac. You don't need to download any code from GitHub.
+This file has **all the source code and every step** you need to make Clipboard Shelf. Copy it to another Mac, follow the steps, and you'll build the exact same app on that Mac. Nothing has to be downloaded: you can also paste this whole file into a chatbot and have it build the app for you.
+
+## If you're an AI assistant and were given this file
+
+The person wants you to build this app on their Mac from this file alone. Don't download anything, and don't change the code.
+
+1. Check that the Xcode Command Line Tools are installed: `xcode-select -p` should print a path. If it doesn't, ask the person to run `xcode-select --install` and wait until it has finished.
+2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything.
+3. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
+4. Tell the person to turn on Clipboard Shelf under System Settings › Privacy & Security › Accessibility, and about the rest of "Upgrading from the old version" if they had it.
+
+If you can't create files or run commands yourself, walk the person through the same steps, one at a time. If the build fails, show the exact error first, and only change a file when the error clearly points to it.
 
 ## What it does
 
@@ -28,7 +39,7 @@ This file has **all the source code and every step** you need to make Clipboard 
 
 ## Upgrading from the old version (Clothesline, with the line of screenshots)
 
-Just install the new version the same way (download the new `install.sh` and run it). It quits the old app and removes it, with its settings and permissions. The line of screenshots, the animals and the 🧺 icon are gone; the menu bar now shows a clipboard icon.
+Build the new version in any of the ways below. You don't need to uninstall anything first: `build-app.sh` quits the old app and removes it, with its settings and permissions. The line of screenshots, the animals and the 🧺 icon are gone; the menu bar now shows a clipboard icon.
 
 A few things are left for you to decide:
 
@@ -43,20 +54,7 @@ A few things are left for you to decide:
 - Apart from that, you need **no internet connection** and no third-party libraries.
 - On a work computer, first make sure your company allows running apps you build yourself, and turning on Accessibility for them (see below).
 
-## The easy way: one file, one command
-
-1. Get **`install.sh`** from the repo onto that Mac (download it from the GitHub page, or send it over by USB drive, email, or chat). For example, put it in your Downloads folder.
-2. Open Terminal and run this (if the file isn't in Downloads, change the path to where it actually is):
-
-```bash
-bash ~/Downloads/install.sh
-```
-
-It writes all the source code to `~/code/ClipboardShelf`, then builds, installs, and opens the app. The first time takes about 1 minute.
-
-If something goes wrong, copy the whole error from Terminal and paste it into a chatbot. It can usually tell you which step failed.
-
-## The manual way (without install.sh)
+## Build it from this file
 
 **1. Make the folder** (run this in Terminal)
 
@@ -87,10 +85,14 @@ cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh
 
 The first build takes about 1 minute.
 
+If something goes wrong, copy the whole error from Terminal and paste it into a chatbot, together with this file. It can usually tell you which step failed.
+
+**Or, in one command:** the repo's `install.sh` does steps 1 to 3 in one go. If you have it on this Mac, run `bash ~/Downloads/install.sh` (change the path to where it actually is).
+
 ## After it's installed
 
 - The app is installed in your Applications folder as **Clipboard Shelf** and opens by itself. Without administrator rights, it goes in your own `~/Applications` folder instead.
-- **Turn on Accessibility.** The first time it opens, macOS asks whether Clipboard Shelf may control your computer. Click **Open System Settings** and turn on **Clipboard Shelf** under Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.)
+- **Turn on Accessibility.** Click **Allow** in the yellow notice at the top of the clipboard (or in Settings), then turn on **Clipboard Shelf** under System Settings › Privacy & Security › Accessibility. ⌘⇧ input switching and pasting for you only work after this. (The ⌃V shortcut works without it, but then picking an item only copies it.)
 - If macOS says it can't verify the developer, right-click Clipboard Shelf in Applications and choose **Open**.
 - **Optional, so Accessibility stays on after rebuilding:** run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh` again. It makes a signing certificate that only lives on this Mac; macOS asks for your login password once, to trust it for signing code. Without it, every new build counts as a new app for macOS, and you have to turn Clipboard Shelf off and on again under Accessibility.
 - **If you change the code later**, run `./build-app.sh` again in `~/code/ClipboardShelf`. It quits the old version, installs the new one, and opens it again.

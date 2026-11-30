@@ -34,7 +34,7 @@ You need **macOS 14 or later** and the **Xcode Command Line Tools** (`xcode-sele
 
 3. Optional: run `bash make-signing-cert.sh` once in `~/code/ClipboardShelf`, then `./build-app.sh`. Builds are then signed with a certificate that only lives on your Mac, so macOS keeps the Accessibility permission when you rebuild.
 
-No internet? [BUILD-GUIDE.md](BUILD-GUIDE.md) has every source file and step in one document.
+Can't download? [BUILD-GUIDE.md](BUILD-GUIDE.md) has every source file and step in one document. Copy it to the other Mac and follow it, or paste it into a chatbot there and have it build the app for you.
 
 ## Upgrading from the old version (Clothesline, with the line of screenshots)
 
