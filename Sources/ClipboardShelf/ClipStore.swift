@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CryptoKit
 import UniformTypeIdentifiers
 
@@ -103,6 +104,7 @@ final class ClipStore: ObservableObject {
     private var lastChange = -1
     private var timer: Timer?
     private var thumbnails: [UUID: NSImage] = [:]
+    private var noThumbnail: Set<UUID> = []
     private var fileCache: [UUID: [URL]] = [:]
     private var colorCache: [UUID: NSColor] = [:]
     private var fileIcons: [UUID: NSImage] = [:]
@@ -171,6 +173,58 @@ final class ClipStore: ObservableObject {
         }.filter { !$0.isEmpty }
         // Only plain text, pictures, and picture or video files are kept
         items = Self.clean(items, onlyMediaFiles: true)
+        return add(items, appName: appName, appBundleID: appBundleID)
+    }
+
+    /// Adds a screenshot or screen recording that macOS just saved as a file (⌘⇧3, ⌘⇧4, ⌘⇧5),
+    /// as if it had been copied. A screenshot is kept as its picture, like one copied with ⌃⌘⇧4;
+    /// a recording is kept as its file, with a frame of it as the preview.
+    @discardableResult
+    func addScreenCapture(_ file: URL) -> ClipEntry? {
+        guard !paused, let type = UTType(filenameExtension: file.pathExtension) else { return nil }
+        if type.conforms(to: .image) {
+            guard let data = try? Data(contentsOf: file), data.count <= Self.maxFormatBytes else { return nil }
+            return add(Self.clean([[(type: type.identifier, data: data)]], onlyMediaFiles: true),
+                       appName: "Screenshot", appBundleID: Self.screenshotApp)
+        }
+        guard type.conforms(to: .movie) || type.conforms(to: .video),
+              let entry = add([[(type: PasteType.fileURL, data: Data(file.absoluteString.utf8))]],
+                              appName: "Screenshot", appBundleID: Self.screenshotApp) else { return nil }
+        Task { await addVideoPreview(to: entry.id, from: file) }
+        return entry
+    }
+
+    static let screenshotApp = "com.apple.screenshot.launcher"
+
+    /// Saves the first frame of a video as the card's preview, and its length next to where it is.
+    private func addVideoPreview(to id: UUID, from file: URL) async {
+        let asset = AVURLAsset(url: file)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 360, height: 360)
+        let duration = try? await asset.load(.duration)
+        guard let frame = try? await generator.image(at: .zero).image,
+              let png = NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]),
+              let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        try? png.write(to: directory(for: entries[index]).appendingPathComponent("thumb.png"))
+        thumbnails[id] = NSImage(data: png)
+        noThumbnail.remove(id)
+        if let seconds = duration?.seconds, seconds.isFinite {
+            entries[index].detail = Self.clock(seconds) + " · " + entries[index].detail
+        }
+        saveIndex()
+    }
+
+    static func clock(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        return total >= 3600
+            ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
+            : String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// Puts cleaned clipboard items in the history, or moves them to the top if they're already there.
+    @discardableResult
+    func add(_ items: [[Format]], appName: String?, appBundleID: String?) -> ClipEntry? {
         guard !items.isEmpty, Self.total(items) <= Self.maxEntryBytes else { return nil }
 
         // Copied the same thing again: move it to the top instead of adding it twice
@@ -423,9 +477,20 @@ final class ClipStore: ObservableObject {
 
     func thumbnail(for entry: ClipEntry) -> NSImage? {
         if let cached = thumbnails[entry.id] { return cached }
-        guard let image = NSImage(contentsOf: directory(for: entry).appendingPathComponent("thumb.png")) else { return nil }
+        guard !noThumbnail.contains(entry.id) else { return nil }
+        guard let image = NSImage(contentsOf: directory(for: entry).appendingPathComponent("thumb.png")) else {
+            noThumbnail.insert(entry.id)
+            return nil
+        }
         thumbnails[entry.id] = image
         return image
+    }
+
+    /// True for a video file, which the popup labels "Video" instead of "File".
+    func isVideo(_ entry: ClipEntry) -> Bool {
+        guard entry.kind == .file, let url = fileURLs(for: entry).first, fileURLs(for: entry).count == 1,
+              let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .movie) || type.conforms(to: .video)
     }
 
     func fileURLs(for entry: ClipEntry) -> [URL] {
@@ -475,6 +540,7 @@ final class ClipStore: ObservableObject {
     private func removeFiles(of entry: ClipEntry) {
         try? FileManager.default.removeItem(at: directory(for: entry))
         thumbnails[entry.id] = nil
+        noThumbnail.remove(entry.id)
         fileCache[entry.id] = nil
         colorCache[entry.id] = nil
         fileIcons[entry.id] = nil

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var hotKeys: HotKeyCenter
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
     @AppStorage("historySize") private var historySize = 50
+    @AppStorage("addScreenCaptures") private var addScreenCaptures = true
     @AppStorage("popupPlacement") private var placement = ClipboardPopup.Placement.textCursor.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var trusted = AXIsProcessTrusted()
@@ -35,6 +36,9 @@ struct SettingsView: View {
                 Picker("Keep the last", selection: $historySize) {
                     ForEach([25, 50, 100, 200, 500], id: \.self) { Text("\($0) items").tag($0) }
                 }
+                Toggle("Add new screenshots and screen recordings", isOn: $addScreenCaptures)
+                Text("macOS saves these as files, usually on the Desktop, instead of copying them. macOS may ask once if Clipboard Shelf can see that folder; no administrator is needed.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Pause clipboard history", isOn: $store.paused)
                 LabeledContent("\(store.entries.count) items saved") {
                     Button("Clear History…") { confirmClear = true }

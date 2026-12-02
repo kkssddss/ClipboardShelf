@@ -9,6 +9,7 @@ Press **⌃V** and it opens next to your text cursor. Click an item and it's pas
 
 - **Clipboard history.** The last 50 things you copied (25 to 500 in Settings), newest at the top.
 - **Text, pictures and videos, without styling.** Text is always pasted as plain text, like "Clear All Formatting", so it matches wherever you paste it. Pictures are kept as pictures, and picture and video files from Finder (screenshots, screen recordings) as files. Other files, colors and app data are left out.
+- **Screenshots and screen recordings show up too.** macOS saves them as files, usually on the Desktop, instead of copying them. Clipboard Shelf adds each new one to the history by itself, a recording with a frame of it as the preview. You can turn this off in Settings.
 - **One click pastes.** Click an item, or choose it with ↑ ↓ and press ↩, and it's pasted into the text field you were in. ⌘↩ only copies it. Or drag it into any app, like a file into a chat.
 - **Rename.** ⌘R, or Rename… in the … menu. Screenshots and recordings that are files on your Mac are renamed on disk too (the extension stays), and pasting them afterwards gives the renamed file. Things that only exist on the clipboard keep the name in the history.
 - **Pin, delete, clear.** ⌘P pins an item so it's kept forever, ⌫ deletes it, and Clear all removes everything that isn't pinned.

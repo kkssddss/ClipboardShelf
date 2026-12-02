@@ -637,7 +637,7 @@ struct ClipTile: View {
                 if selected {
                     Capsule().fill(Neu.accent).frame(width: 14, height: 4)
                 }
-                Text(entry.kind.label.uppercased())
+                Text((store.isVideo(entry) ? "Video" : entry.kind.label).uppercased())
                     .font(.system(size: 11.5, weight: .black, design: .rounded))
                     .tracking(0.8)
                     .foregroundStyle(Neu.ink)
@@ -673,29 +673,54 @@ struct ClipTile: View {
         .animation(.easeOut(duration: 0.15), value: selected)
     }
 
+    private func picture(_ image: NSImage, playable: Bool = false) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                if playable {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(.black.opacity(0.45)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: 150)
+            .padding(7)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).neuPressed(depth: 0.8))
+    }
+
+    private var fileName: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink).lineLimit(2)
+            Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft).lineLimit(1)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch entry.kind {
         case .image:
             if let image = store.thumbnail(for: entry) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .frame(maxWidth: .infinity, maxHeight: 150)
-                    .padding(7)
-                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).neuPressed(depth: 0.8))
+                picture(image)
             } else {
                 Text(entry.title).font(.system(size: 13)).foregroundStyle(Neu.ink)
             }
         case .file:
-            HStack(spacing: 12) {
-                Image(nsImage: store.fileIcon(for: entry))
-                    .resizable().frame(width: 26, height: 26)
-                    .frame(width: 42, height: 42)
-                    .background(Circle().neuPressed(depth: 0.8))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink).lineLimit(2)
-                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft).lineLimit(1)
+            if let preview = store.thumbnail(for: entry) {
+                // a screen recording: a frame of it, then its name
+                VStack(alignment: .leading, spacing: 8) {
+                    picture(preview, playable: store.isVideo(entry))
+                    fileName
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Image(nsImage: store.fileIcon(for: entry))
+                        .resizable().frame(width: 26, height: 26)
+                        .frame(width: 42, height: 42)
+                        .background(Circle().neuPressed(depth: 0.8))
+                    fileName
                 }
             }
         case .color:

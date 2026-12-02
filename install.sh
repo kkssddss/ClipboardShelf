@@ -37,7 +37,7 @@ import ServiceManagement
 @MainActor
 struct ClipboardShelfApp {
     static func main() {
-        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true, "commandShiftSwitchesInput": true])
+        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true, "commandShiftSwitchesInput": true, "addScreenCaptures": true])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let clips = ClipStore()
     private let hotKeys = HotKeyCenter(shortcut: .load())
     private lazy var popup = ClipboardPopup(store: clips, hotKeys: hotKeys)
+    private lazy var captures = CaptureWatcher(store: clips)
     private var settingsWindow: NSWindow?
     private let menu = NSMenu()
     private let historyItem = NSMenuItem(title: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
@@ -61,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Log.write("started; allowed to paste (Accessibility): \(AXIsProcessTrusted())")
         makeMenuBarButton()
         clips.start()
+        captures.start()
         popup.onOpenSettings = { [weak self] in self?.showSettings() }
         hotKeys.onPress = { [weak self] in self?.popup.toggle() }
         hotKeys.use(hotKeys.shortcut)
@@ -187,8 +189,146 @@ final class PressView: NSView {
 }
 CLIPBOARD_SHELF_FILE_END
 
+cat > 'Sources/ClipboardShelf/CaptureWatcher.swift' <<'CLIPBOARD_SHELF_FILE_END'
+import AppKit
+
+// macOS saves screenshots and screen recordings (⌘⇧3, ⌘⇧4, ⌘⇧5) as files, usually on the Desktop,
+// instead of copying them. This watches that folder and adds each new one to the clipboard history.
+
+@MainActor
+final class CaptureWatcher {
+    private let store: ClipStore
+    private let fixedFolder: URL?      // set in tests; otherwise it's the folder Screenshot saves to
+    private(set) var folder: URL?
+    private var source: DispatchSourceFileSystemObject?
+    private var known: Set<String> = []
+    private var scanPending = false
+    private var timer: Timer?
+
+    init(store: ClipStore, folder: URL? = nil) {
+        self.store = store
+        fixedFolder = folder
+    }
+
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: "addScreenCaptures") }
+    var isWatching: Bool { source != nil }
+
+    func start() {
+        update()
+        // Follow the setting, and the save folder picked in Screenshot's Options (⌘⇧5)
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.update() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func update() {
+        let wanted = Self.isOn ? (fixedFolder ?? Self.saveFolder()) : nil
+        guard wanted?.path != folder?.path else { return }
+        stopWatching()
+        folder = wanted
+        guard let wanted else { return }
+        // The first look into the Desktop can wait while macOS asks whether this app may see it,
+        // so it's done off the main thread
+        DispatchQueue.global(qos: .utility).async {
+            let fd = open(wanted.path, O_EVTONLY)
+            let names = fd >= 0 ? Self.names(in: wanted) : nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.began(watching: wanted, fd: fd, names: names) }
+            }
+        }
+    }
+
+    private func began(watching folder: URL, fd: Int32, names: Set<String>?) {
+        guard folder.path == self.folder?.path, source == nil, fd >= 0, let names else {
+            if fd >= 0 { close(fd) }
+            if folder.path == self.folder?.path, source == nil {
+                Log.write("can't see \(folder.path), so new screenshots and recordings aren't added")
+            }
+            return
+        }
+        known = names   // only what's saved from now on is added
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.scanSoon() }
+        }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        self.source = source
+        Log.write("adding new screenshots and recordings from \(folder.path)")
+    }
+
+    private func stopWatching() {
+        source?.cancel()
+        source = nil
+        known = []
+    }
+
+    private func scanSoon(after delay: TimeInterval = 0.5) {
+        guard !scanPending else { return }
+        scanPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.scanPending = false
+                self?.scan()
+            }
+        }
+    }
+
+    /// Adds what's new in the folder. A file that is still being written, or that was just put there
+    /// and doesn't show yet that it's a screen capture, is looked at again a moment later.
+    func scan() {
+        guard let folder, source != nil, let names = Self.names(in: folder) else { return }
+        var waiting = false
+        for name in names.subtracting(known).sorted() {
+            let file = folder.appendingPathComponent(name)
+            let changed = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            let age = changed.map { -$0.timeIntervalSinceNow } ?? .infinity
+            if Self.isScreenCapture(file) {
+                if age < 1 { waiting = true; continue }
+                known.insert(name)
+                if ClipStore.isPictureOrVideo(file) {
+                    let entry = store.addScreenCapture(file)
+                    Log.write(entry == nil ? "couldn't add \(name)" : "added \(name)")
+                }
+            } else if age < 10 {
+                waiting = true
+            } else {
+                known.insert(name)
+            }
+        }
+        known.formIntersection(names)
+        if waiting { scanSoon(after: 1) }
+    }
+
+    /// Where Screenshot saves: the folder picked in its Options, or the Desktop.
+    static func saveFolder() -> URL {
+        let domain = "com.apple.screencapture" as CFString
+        CFPreferencesAppSynchronize(domain)
+        if let path = CFPreferencesCopyAppValue("location" as CFString, domain) as? String, !path.isEmpty {
+            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+    }
+
+    /// macOS marks the screenshots and recordings it saves, whatever language their names are in.
+    nonisolated static func isScreenCapture(_ file: URL) -> Bool {
+        ["kMDItemScreenCaptureType", "kMDItemIsScreenCapture", "kMDItemIsScreenRecording"].contains {
+            getxattr(file.path, "com.apple.metadata:" + $0, nil, 0, 0, 0) >= 0
+        }
+    }
+
+    nonisolated static func names(in folder: URL) -> Set<String>? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+        return Set(names.filter { !$0.hasPrefix(".") })
+    }
+}
+CLIPBOARD_SHELF_FILE_END
+
 cat > 'Sources/ClipboardShelf/ClipStore.swift' <<'CLIPBOARD_SHELF_FILE_END'
 import AppKit
+import AVFoundation
 import CryptoKit
 import UniformTypeIdentifiers
 
@@ -293,6 +433,7 @@ final class ClipStore: ObservableObject {
     private var lastChange = -1
     private var timer: Timer?
     private var thumbnails: [UUID: NSImage] = [:]
+    private var noThumbnail: Set<UUID> = []
     private var fileCache: [UUID: [URL]] = [:]
     private var colorCache: [UUID: NSColor] = [:]
     private var fileIcons: [UUID: NSImage] = [:]
@@ -361,6 +502,58 @@ final class ClipStore: ObservableObject {
         }.filter { !$0.isEmpty }
         // Only plain text, pictures, and picture or video files are kept
         items = Self.clean(items, onlyMediaFiles: true)
+        return add(items, appName: appName, appBundleID: appBundleID)
+    }
+
+    /// Adds a screenshot or screen recording that macOS just saved as a file (⌘⇧3, ⌘⇧4, ⌘⇧5),
+    /// as if it had been copied. A screenshot is kept as its picture, like one copied with ⌃⌘⇧4;
+    /// a recording is kept as its file, with a frame of it as the preview.
+    @discardableResult
+    func addScreenCapture(_ file: URL) -> ClipEntry? {
+        guard !paused, let type = UTType(filenameExtension: file.pathExtension) else { return nil }
+        if type.conforms(to: .image) {
+            guard let data = try? Data(contentsOf: file), data.count <= Self.maxFormatBytes else { return nil }
+            return add(Self.clean([[(type: type.identifier, data: data)]], onlyMediaFiles: true),
+                       appName: "Screenshot", appBundleID: Self.screenshotApp)
+        }
+        guard type.conforms(to: .movie) || type.conforms(to: .video),
+              let entry = add([[(type: PasteType.fileURL, data: Data(file.absoluteString.utf8))]],
+                              appName: "Screenshot", appBundleID: Self.screenshotApp) else { return nil }
+        Task { await addVideoPreview(to: entry.id, from: file) }
+        return entry
+    }
+
+    static let screenshotApp = "com.apple.screenshot.launcher"
+
+    /// Saves the first frame of a video as the card's preview, and its length next to where it is.
+    private func addVideoPreview(to id: UUID, from file: URL) async {
+        let asset = AVURLAsset(url: file)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 360, height: 360)
+        let duration = try? await asset.load(.duration)
+        guard let frame = try? await generator.image(at: .zero).image,
+              let png = NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]),
+              let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        try? png.write(to: directory(for: entries[index]).appendingPathComponent("thumb.png"))
+        thumbnails[id] = NSImage(data: png)
+        noThumbnail.remove(id)
+        if let seconds = duration?.seconds, seconds.isFinite {
+            entries[index].detail = Self.clock(seconds) + " · " + entries[index].detail
+        }
+        saveIndex()
+    }
+
+    static func clock(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        return total >= 3600
+            ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
+            : String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// Puts cleaned clipboard items in the history, or moves them to the top if they're already there.
+    @discardableResult
+    func add(_ items: [[Format]], appName: String?, appBundleID: String?) -> ClipEntry? {
         guard !items.isEmpty, Self.total(items) <= Self.maxEntryBytes else { return nil }
 
         // Copied the same thing again: move it to the top instead of adding it twice
@@ -613,9 +806,20 @@ final class ClipStore: ObservableObject {
 
     func thumbnail(for entry: ClipEntry) -> NSImage? {
         if let cached = thumbnails[entry.id] { return cached }
-        guard let image = NSImage(contentsOf: directory(for: entry).appendingPathComponent("thumb.png")) else { return nil }
+        guard !noThumbnail.contains(entry.id) else { return nil }
+        guard let image = NSImage(contentsOf: directory(for: entry).appendingPathComponent("thumb.png")) else {
+            noThumbnail.insert(entry.id)
+            return nil
+        }
         thumbnails[entry.id] = image
         return image
+    }
+
+    /// True for a video file, which the popup labels "Video" instead of "File".
+    func isVideo(_ entry: ClipEntry) -> Bool {
+        guard entry.kind == .file, let url = fileURLs(for: entry).first, fileURLs(for: entry).count == 1,
+              let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .movie) || type.conforms(to: .video)
     }
 
     func fileURLs(for entry: ClipEntry) -> [URL] {
@@ -665,6 +869,7 @@ final class ClipStore: ObservableObject {
     private func removeFiles(of entry: ClipEntry) {
         try? FileManager.default.removeItem(at: directory(for: entry))
         thumbnails[entry.id] = nil
+        noThumbnail.remove(entry.id)
         fileCache[entry.id] = nil
         colorCache[entry.id] = nil
         fileIcons[entry.id] = nil
@@ -1602,7 +1807,7 @@ struct ClipTile: View {
                 if selected {
                     Capsule().fill(Neu.accent).frame(width: 14, height: 4)
                 }
-                Text(entry.kind.label.uppercased())
+                Text((store.isVideo(entry) ? "Video" : entry.kind.label).uppercased())
                     .font(.system(size: 11.5, weight: .black, design: .rounded))
                     .tracking(0.8)
                     .foregroundStyle(Neu.ink)
@@ -1638,29 +1843,54 @@ struct ClipTile: View {
         .animation(.easeOut(duration: 0.15), value: selected)
     }
 
+    private func picture(_ image: NSImage, playable: Bool = false) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                if playable {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(.black.opacity(0.45)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: 150)
+            .padding(7)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).neuPressed(depth: 0.8))
+    }
+
+    private var fileName: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink).lineLimit(2)
+            Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft).lineLimit(1)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch entry.kind {
         case .image:
             if let image = store.thumbnail(for: entry) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .frame(maxWidth: .infinity, maxHeight: 150)
-                    .padding(7)
-                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).neuPressed(depth: 0.8))
+                picture(image)
             } else {
                 Text(entry.title).font(.system(size: 13)).foregroundStyle(Neu.ink)
             }
         case .file:
-            HStack(spacing: 12) {
-                Image(nsImage: store.fileIcon(for: entry))
-                    .resizable().frame(width: 26, height: 26)
-                    .frame(width: 42, height: 42)
-                    .background(Circle().neuPressed(depth: 0.8))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Neu.ink).lineLimit(2)
-                    Text(entry.detail).font(.system(size: 11)).foregroundStyle(Neu.soft).lineLimit(1)
+            if let preview = store.thumbnail(for: entry) {
+                // a screen recording: a frame of it, then its name
+                VStack(alignment: .leading, spacing: 8) {
+                    picture(preview, playable: store.isVideo(entry))
+                    fileName
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Image(nsImage: store.fileIcon(for: entry))
+                        .resizable().frame(width: 26, height: 26)
+                        .frame(width: 42, height: 42)
+                        .background(Circle().neuPressed(depth: 0.8))
+                    fileName
                 }
             }
         case .color:
@@ -2506,6 +2736,7 @@ struct SettingsView: View {
     @ObservedObject var hotKeys: HotKeyCenter
     @AppStorage("pasteAutomatically") private var pasteAutomatically = true
     @AppStorage("historySize") private var historySize = 50
+    @AppStorage("addScreenCaptures") private var addScreenCaptures = true
     @AppStorage("popupPlacement") private var placement = ClipboardPopup.Placement.textCursor.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var trusted = AXIsProcessTrusted()
@@ -2535,6 +2766,9 @@ struct SettingsView: View {
                 Picker("Keep the last", selection: $historySize) {
                     ForEach([25, 50, 100, 200, 500], id: \.self) { Text("\($0) items").tag($0) }
                 }
+                Toggle("Add new screenshots and screen recordings", isOn: $addScreenCaptures)
+                Text("macOS saves these as files, usually on the Desktop, instead of copying them. macOS may ask once if Clipboard Shelf can see that folder; no administrator is needed.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Pause clipboard history", isOn: $store.paused)
                 LabeledContent("\(store.entries.count) items saved") {
                     Button("Clear History…") { confirmClear = true }

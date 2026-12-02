@@ -4,6 +4,7 @@ root = sys.argv[1]
 files = [
     ("Package.swift", "swift"),
     ("Sources/ClipboardShelf/App.swift", "swift"),
+    ("Sources/ClipboardShelf/CaptureWatcher.swift", "swift"),
     ("Sources/ClipboardShelf/ClipStore.swift", "swift"),
     ("Sources/ClipboardShelf/ClipboardPopup.swift", "swift"),
     ("Sources/ClipboardShelf/HotKey.swift", "swift"),
@@ -60,7 +61,7 @@ This file has **all the source code and every step** you need to make Clipboard 
 The person wants you to build this app on their Mac from this file alone. Don't download anything, and don't change the code.
 
 1. Check that the Xcode Command Line Tools are installed: `xcode-select -p` should print a path. If it doesn't, ask the person to run `xcode-select --install` and wait until it has finished.
-2. Create the folder `~/code/ClipboardShelf` and write each of the 10 files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything: a shortened file still builds, but the app then loses its look or features.
+2. Create the folder `~/code/ClipboardShelf` and write each of the FILE_COUNT files under "Source code" into it, at the path in its heading, exactly as shown. Don't shorten, summarize, reformat or "improve" anything: a shortened file still builds, but the app then loses its look or features.
 3. Run the check in step 3 of "Build it from this file". Every file has to say `OK`. If a file says `CHANGED`, write that file again, exactly as shown, until it says `OK`.
 4. Run `cd ~/code/ClipboardShelf && chmod +x build-app.sh && ./build-app.sh`. It builds the app, quits and removes the old version if there is one (it was called **Clothesline**), installs **Clipboard Shelf** in Applications and opens it.
 5. Tell the person about "After it's installed" (Accessibility, which only pasting in one click needs) and, if they had the old version, "Upgrading from the old version".
@@ -76,6 +77,7 @@ If you can't create files or run commands yourself, walk the person through the 
 - It's drawn in the soft "neumorphic" style: everything is the same light gray, cards rise gently out of it (a white glow on the top left, a gray-blue shadow on the bottom right), and the selected card is pressed in, with a small yellow marker.
 - While it's open, scrolling anywhere on the screen scrolls the clipboard, not the window behind it.
 - It opens next to your text cursor, on whichever screen you're working on, Mac screen or external monitor. In apps that don't say where their text cursor is, it opens at the mouse, or in the middle of your window if the mouse is on another screen. Settings can make it always open at the mouse or in the middle of the screen.
+- Screenshots and screen recordings (⌘⇧3, ⌘⇧4, ⌘⇧5) are added by themselves: macOS saves them as files, usually on the Desktop, instead of copying them, so Clipboard Shelf watches that folder and adds each new one. A recording shows a frame of it and how long it is. macOS may ask once whether Clipboard Shelf can see the Desktop folder; click OK (no administrator needed). It can be turned off in Settings.
 - **Click** an item (or pick it with ↑ ↓ and press ↩) to paste it into the app you're using. **⌘↩** only copies it. **Drag** an item into any app to drop it there, like a file into a chat: text, pictures and files, with no permission needed. **⌘P** pins it, so it's kept forever. **⌘R** renames it: files on your Mac (saved screenshots, recordings) are renamed on disk too, other items keep the name in the history. **⌫** deletes it. **Clear all** removes everything that isn't pinned.
 - Pasting for you with a click needs macOS's Accessibility permission. Without it, drag the item into your app, or click it and press ⌘V. The clipboard says so at the top, with an **Allow** button and a × to hide the notice.
 - Passwords copied from password managers are never saved. Everything stays on your Mac.
@@ -118,7 +120,7 @@ mkdir -p ~/code/ClipboardShelf/Sources/ClipboardShelf && cd ~/code/ClipboardShel
 
 **2. Create each file named in "Source code" below, and paste its contents in exactly as shown**
 
-There are 10 files. Each path is relative to `~/code/ClipboardShelf`:
+There are FILE_COUNT files. Each path is relative to `~/code/ClipboardShelf`:
 
 """
 for path, _ in files:
@@ -171,5 +173,5 @@ for path, lang in files:
     assert "```" not in code, path
     body += f"### `{path}`\n\n```{lang}\n{code}\n```\n\n"
 with open(os.path.join(root, "BUILD-GUIDE.md"), "w", encoding="utf-8") as f:
-    f.write(head + body.rstrip("\n") + "\n")
+    f.write(head.replace("FILE_COUNT", str(len(files))) + body.rstrip("\n") + "\n")
 print("written guide", len((head + body).splitlines()), "lines; install.sh", len(script.splitlines()), "lines")

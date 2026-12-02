@@ -6,7 +6,7 @@ import ServiceManagement
 @MainActor
 struct ClipboardShelfApp {
     static func main() {
-        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true, "commandShiftSwitchesInput": true])
+        UserDefaults.standard.register(defaults: ["historySize": 50, "pasteAutomatically": true, "commandShiftSwitchesInput": true, "addScreenCaptures": true])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let clips = ClipStore()
     private let hotKeys = HotKeyCenter(shortcut: .load())
     private lazy var popup = ClipboardPopup(store: clips, hotKeys: hotKeys)
+    private lazy var captures = CaptureWatcher(store: clips)
     private var settingsWindow: NSWindow?
     private let menu = NSMenu()
     private let historyItem = NSMenuItem(title: "Clipboard History", action: #selector(showClipboard), keyEquivalent: "")
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Log.write("started; allowed to paste (Accessibility): \(AXIsProcessTrusted())")
         makeMenuBarButton()
         clips.start()
+        captures.start()
         popup.onOpenSettings = { [weak self] in self?.showSettings() }
         hotKeys.onPress = { [weak self] in self?.popup.toggle() }
         hotKeys.use(hotKeys.shortcut)
